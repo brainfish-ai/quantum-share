@@ -8,11 +8,11 @@
 //! - No secrets in logs
 
 use crate::error::ApiError;
+use base64::Engine;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
-use base64::Engine;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -187,12 +187,12 @@ pub fn encrypt_token(token: &str, key_hex: &str) -> Result<String> {
     if key_bytes.len() != 32 {
         return Err(ApiError::internal("encryption key must be 32 bytes"));
     }
-    
+
     // Stretch key with SHA-256 to match token length
     let token_bytes = token.as_bytes();
     let mut key_stream = Vec::with_capacity(token_bytes.len());
     let mut hasher_input = key_bytes.clone();
-    
+
     while key_stream.len() < token_bytes.len() {
         let mut hasher = Sha256::new();
         hasher.update(&hasher_input);
@@ -200,12 +200,12 @@ pub fn encrypt_token(token: &str, key_hex: &str) -> Result<String> {
         key_stream.extend_from_slice(&hash);
         hasher_input = hash.to_vec();
     }
-    
+
     let mut encrypted = Vec::with_capacity(token_bytes.len());
     for (i, &byte) in token_bytes.iter().enumerate() {
         encrypted.push(byte ^ key_stream[i]);
     }
-    
+
     Ok(encode_hex(&encrypted))
 }
 
@@ -215,13 +215,13 @@ pub fn decrypt_token(encrypted_hex: &str, key_hex: &str) -> Result<String> {
     if key_bytes.len() != 32 {
         return Err(ApiError::internal("encryption key must be 32 bytes"));
     }
-    
+
     let encrypted_bytes = decode_hex(encrypted_hex)?;
-    
+
     // Stretch key with SHA-256 to match ciphertext length
     let mut key_stream = Vec::with_capacity(encrypted_bytes.len());
     let mut hasher_input = key_bytes.clone();
-    
+
     while key_stream.len() < encrypted_bytes.len() {
         let mut hasher = Sha256::new();
         hasher.update(&hasher_input);
@@ -229,7 +229,7 @@ pub fn decrypt_token(encrypted_hex: &str, key_hex: &str) -> Result<String> {
         key_stream.extend_from_slice(&hash);
         hasher_input = hash.to_vec();
     }
-    
+
     let mut decrypted = Vec::with_capacity(encrypted_bytes.len());
     for (i, &byte) in encrypted_bytes.iter().enumerate() {
         decrypted.push(byte ^ key_stream[i]);
@@ -341,7 +341,7 @@ pub fn decode_hex(s: &str) -> Result<Vec<u8>> {
 
 pub mod router_support {
     //! Helper traits to allow both the self-hosted and Worker backends to implement Slack storage
-    
+
     use super::*;
     use std::future::Future;
 
@@ -360,10 +360,14 @@ pub mod router_support {
         ) -> impl Future<Output = Result<Option<WorkspaceInstall>>> + Send;
 
         /// Delete workspace install (for app_uninstalled events)
-        fn delete_workspace_install(&self, team_id: &str) -> impl Future<Output = Result<()>> + Send;
+        fn delete_workspace_install(
+            &self,
+            team_id: &str,
+        ) -> impl Future<Output = Result<()>> + Send;
 
         /// Mark a context token as used (single-use check)
-        fn mark_context_token_used(&self, nonce: &str) -> impl Future<Output = Result<bool>> + Send;
+        fn mark_context_token_used(&self, nonce: &str)
+            -> impl Future<Output = Result<bool>> + Send;
     }
 }
 

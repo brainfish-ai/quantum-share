@@ -1,12 +1,12 @@
 #[cfg(test)]
 mod tests {
     use crate::slack::{
-        create_context_token, decrypt_token, encrypt_token, verify_context_token,
-        verify_slack_signature, SlackConfig, encode_hex,
+        create_context_token, decrypt_token, encode_hex, encrypt_token, verify_context_token,
+        verify_slack_signature, SlackConfig,
     };
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
-    
+
     type HmacSha256 = Hmac<Sha256>;
 
     fn test_config() -> SlackConfig {
@@ -14,18 +14,18 @@ mod tests {
             client_id: "test_client_id".to_string(),
             client_secret: "test_client_secret".to_string(),
             signing_secret: "test_signing_secret".to_string(),
-            token_encryption_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-                .to_string(),
+            token_encryption_key:
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
         }
     }
 
     #[test]
     fn test_signature_verification_valid() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        
+
         let config = test_config();
         let body = b"token=test&team_id=T123&user_id=U123&command=/qshare&text=help";
-        
+
         // Use current timestamp
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -36,22 +36,25 @@ mod tests {
         // Compute expected signature
         let sig_basestring = format!("v0:{}:", timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
-        let mut mac =
-            HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
+        let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
         let signature = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         let result = verify_slack_signature(&config.signing_secret, &signature, &timestamp, body);
-        assert!(result.is_ok(), "Signature verification failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Signature verification failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
     fn test_signature_verification_invalid() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        
+
         let config = test_config();
         let body = b"token=test&team_id=T123";
-        
+
         // Use current timestamp
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -74,8 +77,7 @@ mod tests {
 
         let sig_basestring = format!("v0:{}:", old_timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
-        let mut mac =
-            HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
+        let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
         let signature = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
@@ -123,11 +125,13 @@ mod tests {
         let mut tampered = token.clone();
         if let Some(ch) = tampered.chars().nth(5) {
             let new_ch = if ch == 'a' { 'b' } else { 'a' };
-            tampered = tampered.chars().enumerate()
+            tampered = tampered
+                .chars()
+                .enumerate()
                 .map(|(i, c)| if i == 5 { new_ch } else { c })
                 .collect();
         }
-        
+
         // If tampering didn't change anything, the test is inconclusive
         if tampered != token {
             let result = verify_context_token(&config, &tampered);
@@ -145,10 +149,10 @@ mod tests {
     #[test]
     fn test_signature_constant_time_comparison() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        
+
         let config = test_config();
         let body = b"test";
-        
+
         // Use current timestamp
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -158,23 +162,29 @@ mod tests {
 
         let sig_basestring = format!("v0:{}:", timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
-        let mut mac =
-            HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
+        let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
         let valid_sig = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         // Should succeed with correct signature
-        assert!(verify_slack_signature(&config.signing_secret, &valid_sig, &timestamp, body).is_ok());
+        assert!(
+            verify_slack_signature(&config.signing_secret, &valid_sig, &timestamp, body).is_ok()
+        );
 
         // Should fail with signature of different length
         let short_sig = "v0=abc";
-        assert!(verify_slack_signature(&config.signing_secret, short_sig, &timestamp, body).is_err());
+        assert!(
+            verify_slack_signature(&config.signing_secret, short_sig, &timestamp, body).is_err()
+        );
 
         // Should fail with signature of same length but wrong content
         let wrong_sig = valid_sig.replace("a", "b").replace("1", "2");
         if wrong_sig != valid_sig {
             // Only test if the replacement actually changed something
-            assert!(verify_slack_signature(&config.signing_secret, &wrong_sig, &timestamp, body).is_err());
+            assert!(
+                verify_slack_signature(&config.signing_secret, &wrong_sig, &timestamp, body)
+                    .is_err()
+            );
         }
     }
 }

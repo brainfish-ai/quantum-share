@@ -34,11 +34,11 @@ impl SlackBackend for WorkerBackend {
             let key = format!("team:{}", install.team_id);
             let value = serde_json::to_string(&install)?;
 
-        kv.put(&key, value)
-            .map_err(|e| ApiError::storage(format!("KV put: {e}")))?
-            .execute()
-            .await
-            .map_err(|e| ApiError::storage(format!("KV put execute: {e}")))?;
+            kv.put(&key, value)
+                .map_err(|e| ApiError::storage(format!("KV put: {e}")))?
+                .execute()
+                .await
+                .map_err(|e| ApiError::storage(format!("KV put execute: {e}")))?;
 
             Ok(())
         })
@@ -52,7 +52,7 @@ impl SlackBackend for WorkerBackend {
         let team_id = team_id.to_string();
         worker::send::SendFuture::new(async move {
             let kv = get_kv(&env, WORKSPACE_KV)?;
-        let key = format!("team:{}", team_id);
+            let key = format!("team:{}", team_id);
 
             match kv
                 .get(&key)
@@ -77,7 +77,7 @@ impl SlackBackend for WorkerBackend {
         let team_id = team_id.to_string();
         worker::send::SendFuture::new(async move {
             let kv = get_kv(&env, WORKSPACE_KV)?;
-        let key = format!("team:{}", team_id);
+            let key = format!("team:{}", team_id);
 
             kv.delete(&key)
                 .await
@@ -95,7 +95,7 @@ impl SlackBackend for WorkerBackend {
         let nonce = nonce.to_string();
         worker::send::SendFuture::new(async move {
             let kv = get_kv(&env, TOKEN_NONCE_KV)?;
-        let key = format!("nonce:{}", nonce);
+            let key = format!("nonce:{}", nonce);
 
             // Check if already used
             let exists = kv

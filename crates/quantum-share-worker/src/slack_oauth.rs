@@ -1,14 +1,14 @@
 //! Worker-specific OAuth handler for Slack
 
-use quantum_share_server::{
-    backend::Result,
-    error::ApiError,
-    slack::{encrypt_token, router_support::SlackBackend, WorkspaceInstall, OAuthCallback},
-    slack_routes::{create_oauth_callback_success_page, SlackState},
-};
 use axum::{
     body::Body,
     http::{Response, StatusCode},
+};
+use quantum_share_server::{
+    backend::Result,
+    error::ApiError,
+    slack::{encrypt_token, router_support::SlackBackend, OAuthCallback, WorkspaceInstall},
+    slack_routes::{create_oauth_callback_success_page, SlackState},
 };
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -54,13 +54,11 @@ pub async fn handle_oauth_callback(
     };
 
     match oauth_callback_inner(state, params).await {
-        Ok(html) => {
-            Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header("content-type", "text/html; charset=utf-8")
-                .body(Body::from(html))
-                .unwrap())
-        }
+        Ok(html) => Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(Body::from(html))
+            .unwrap()),
         Err(e) => {
             warn!(error = ?e, "OAuth callback failed");
             Ok(Response::builder()
@@ -71,10 +69,7 @@ pub async fn handle_oauth_callback(
     }
 }
 
-async fn oauth_callback_inner<B>(
-    state: SlackState<B>,
-    params: OAuthCallback,
-) -> Result<String>
+async fn oauth_callback_inner<B>(state: SlackState<B>, params: OAuthCallback) -> Result<String>
 where
     B: SlackBackend,
 {
@@ -121,19 +116,20 @@ where
         warn!(error = ?data.error, "OAuth access denied");
         return Err(ApiError::BadRequest(
             "oauth_failed",
-            data.error.unwrap_or_else(|| "OAuth authorization failed".into()),
+            data.error
+                .unwrap_or_else(|| "OAuth authorization failed".into()),
         ));
     }
 
-    let team = data.team.ok_or_else(|| {
-        ApiError::Unavailable("oauth_failed", "missing team data".into())
-    })?;
-    let token = data.access_token.ok_or_else(|| {
-        ApiError::Unavailable("oauth_failed", "missing access token".into())
-    })?;
-    let bot_user_id = data.bot_user_id.ok_or_else(|| {
-        ApiError::Unavailable("oauth_failed", "missing bot user ID".into())
-    })?;
+    let team = data
+        .team
+        .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing team data".into()))?;
+    let token = data
+        .access_token
+        .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing access token".into()))?;
+    let bot_user_id = data
+        .bot_user_id
+        .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing bot user ID".into()))?;
 
     let encrypted_token = encrypt_token(&token, &state.config.token_encryption_key)?;
 

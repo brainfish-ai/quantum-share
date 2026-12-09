@@ -5,9 +5,8 @@
 use crate::{
     error::ApiError,
     slack::{
-        create_context_token, help_text, router_support::SlackBackend,
-        verify_context_token, verify_slack_signature, CommandResponse, SlackConfig,
-        SlashCommand,
+        create_context_token, help_text, router_support::SlackBackend, verify_context_token,
+        verify_slack_signature, CommandResponse, SlackConfig, SlashCommand,
     },
 };
 use axum::{
@@ -40,11 +39,7 @@ impl<B: Clone> Clone for SlackState<B> {
 }
 
 /// Extract and verify Slack signature from request
-fn verify_signature(
-    config: &SlackConfig,
-    headers: &HeaderMap,
-    body: &[u8],
-) -> Result<()> {
+fn verify_signature(config: &SlackConfig, headers: &HeaderMap, body: &[u8]) -> Result<()> {
     let signature = headers
         .get("x-slack-signature")
         .and_then(|v| v.to_str().ok())
@@ -59,10 +54,7 @@ fn verify_signature(
         .get("x-slack-request-timestamp")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| {
-            ApiError::Forbidden(
-                "missing_timestamp",
-                "request is missing timestamp".into(),
-            )
+            ApiError::Forbidden("missing_timestamp", "request is missing timestamp".into())
         })?;
 
     verify_slack_signature(&config.signing_secret, signature, timestamp, body)
@@ -177,7 +169,7 @@ pub async fn slash_command<B: SlackBackend>(
         .backend
         .get_workspace_install(&command.team_id)
         .await?
-        .ok_or(ApiError::NotFound)?;  // Slack removed the app
+        .ok_or(ApiError::NotFound)?; // Slack removed the app
 
     let text = command.text.trim();
 
@@ -229,8 +221,12 @@ pub async fn slash_command<B: SlackBackend>(
         }
 
         // Create signed context token for request flow
-        let context_token =
-            create_context_token(&state.config, &command.team_id, &command.user_id, target.clone())?;
+        let context_token = create_context_token(
+            &state.config,
+            &command.team_id,
+            &command.user_id,
+            target.clone(),
+        )?;
         let url = format!(
             "{}/request?slack_context={}",
             state.public_url, context_token
@@ -243,8 +239,12 @@ pub async fn slash_command<B: SlackBackend>(
     }
 
     // Share flow: create signed context token
-    let context_token =
-        create_context_token(&state.config, &command.team_id, &command.user_id, target.clone())?;
+    let context_token = create_context_token(
+        &state.config,
+        &command.team_id,
+        &command.user_id,
+        target.clone(),
+    )?;
     let url = format!(
         "{}/upload?slack_context={}",
         state.public_url, context_token

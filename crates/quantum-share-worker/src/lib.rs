@@ -17,9 +17,7 @@ use axum::{
     Router,
 };
 use backend::{EnvSettings, WorkerBackend};
-use quantum_share_server::{
-    router, slack::SlackConfig, slack_routes, Config,
-};
+use quantum_share_server::{router, slack::SlackConfig, slack_routes, Config};
 use std::sync::Arc;
 use tower_service::Service;
 use worker::{console_warn, event, Context, Env, HttpRequest};
@@ -148,7 +146,7 @@ async fn fetch(
 
     if is_api(&path) || is_slack(&path) {
         let backend = WorkerBackend::new(env.clone());
-        
+
         // Handle OAuth callback specially since axum's Handler trait is problematic
         if path == "/slack/oauth/callback" {
             let slack_config = slack_config_from_env(&env)?;
@@ -162,11 +160,11 @@ async fn fetch(
                 config: Arc::new(slack_config),
                 public_url,
             };
-            
+
             let res = slack_oauth::handle_oauth_callback(req, state).await?;
             return Ok(secure(res, &config, &path));
         }
-        
+
         let mut app = if is_slack(&path) {
             // Build Slack-specific router
             let slack_config = slack_config_from_env(&env)?;
@@ -180,7 +178,7 @@ async fn fetch(
                 config: Arc::new(slack_config),
                 public_url,
             };
-            
+
             Router::new()
                 .route("/slack", get(slack_routes::install_page))
                 .route("/slack/command", post(slack_routes::slash_command))
