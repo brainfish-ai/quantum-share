@@ -6,6 +6,7 @@ web/src/wasm
 web/test-results
 web/playwright-report
 build
+**/.wrangler
 .git
 .github
 .env

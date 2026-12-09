@@ -17,6 +17,14 @@ services:
       REDIS_URL: redis://redis:6379
       PORT: "3000"
       RUST_LOG: info
+      # Only nginx can reach the API, so its X-Real-IP is the client address for rate limits.
+      CLIENT_IP_HEADER: x-real-ip
+      # Email is off unless RESEND_API_KEY is set. Links in emails use PUBLIC_URL.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Quantum Share <noreply@share.brainfish.ai>}
+      RATE_LIMIT_CREATE_PER_MINUTE: ${RATE_LIMIT_CREATE_PER_MINUTE:-60}
+      RATE_LIMIT_EMAIL_PER_MINUTE: ${RATE_LIMIT_EMAIL_PER_MINUTE:-10}
     depends_on:
       redis:
         condition: service_healthy

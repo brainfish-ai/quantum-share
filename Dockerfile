@@ -12,13 +12,14 @@ COPY crates/quantum-share-core/Cargo.toml crates/quantum-share-core/
 COPY crates/quantum-share-api/Cargo.toml crates/quantum-share-api/
 COPY crates/quantum-share-wasm/Cargo.toml crates/quantum-share-wasm/
 COPY crates/quantum-share-cli/Cargo.toml crates/quantum-share-cli/
+COPY crates/quantum-share-server/Cargo.toml crates/quantum-share-server/
+COPY crates/quantum-share-worker/Cargo.toml crates/quantum-share-worker/
 
 # Build dependencies once so source edits don't rebuild them.
-RUN mkdir -p crates/quantum-share-core/src crates/quantum-share-api/src crates/quantum-share-wasm/src crates/quantum-share-cli/src && \
+RUN for c in core api wasm cli server worker; do mkdir -p crates/quantum-share-$c/src; done && \
     echo "fn main() {}" > crates/quantum-share-api/src/main.rs && \
     echo "fn main() {}" > crates/quantum-share-cli/src/main.rs && \
-    echo "pub fn dummy() {}" > crates/quantum-share-core/src/lib.rs && \
-    echo "pub fn dummy() {}" > crates/quantum-share-wasm/src/lib.rs && \
+    for c in core wasm server worker; do echo "pub fn dummy() {}" > crates/quantum-share-$c/src/lib.rs; done && \
     cargo build --release -p quantum-share-api && \
     rm -rf crates/*/src
 
