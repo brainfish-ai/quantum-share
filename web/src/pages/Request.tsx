@@ -209,7 +209,7 @@ function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) 
   return (
     <section aria-labelledby="requests-heading" className="mx-auto max-w-2xl">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 id="requests-heading" className="text-lg font-semibold">
+        <h2 id="requests-heading" className="font-display text-xl font-bold">
           Requests in this browser
         </h2>
         <button type="button" className="btn-secondary min-h-8 px-3 py-1" onClick={() => fileInput.current?.click()}>

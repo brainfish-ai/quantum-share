@@ -37,7 +37,7 @@ export default function Layout() {
           <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
             <img src="/brainfish-mark.svg" alt="" width="36" height="19" className="h-[19px] w-9" />
             <span className="flex items-baseline gap-1.5">
-              <span className="text-base font-bold tracking-tight">Quantum Share</span>
+              <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
               <span className="text-sm text-ink-subtle">by Brainfish</span>
             </span>
           </NavLink>

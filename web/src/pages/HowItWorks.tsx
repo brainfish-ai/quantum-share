@@ -5,7 +5,7 @@ import { Card, Heading } from '../components/ui';
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">{title}</h2>
+      <h2 className="font-display text-xl font-bold">{title}</h2>
       <div className="space-y-3 text-ink-subtle">{children}</div>
     </section>
   );
