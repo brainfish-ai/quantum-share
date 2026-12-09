@@ -13,30 +13,29 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
 };
 use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem768};
-use rand_core;
+use hybrid_array::Array;
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 const NONCE_SIZE: usize = 24;
-const ML_KEM_PK_SIZE: usize = 1184; // ML-KEM-768 public key size
-const ML_KEM_CT_SIZE: usize = 1088; // ML-KEM-768 ciphertext size
-const ML_KEM_SEED_SIZE: usize = 64; // ML-KEM-768 seed size
+const ML_KEM_PK_SIZE: usize = 1184;  
+const ML_KEM_CT_SIZE: usize = 1088;  
+const ML_KEM_SEED_SIZE: usize = 64; 
 
 /// Hybrid public key (X25519 || ML-KEM-768)
 #[derive(Clone)]
 pub struct HybridPublicKey {
     pub x25519: X25519PublicKey,
-    pub ml_kem: Vec<u8>, // Store as bytes for simplicity
+    pub ml_kem: Vec<u8>,
 }
 
 /// Hybrid secret key
 pub struct HybridSecretKey {
     pub x25519: StaticSecret,
-    pub ml_kem_seed: [u8; ML_KEM_SEED_SIZE], // Store seed for key generation
+    pub ml_kem_seed: [u8; ML_KEM_SEED_SIZE],
 }
 
 impl HybridPublicKey {
-    /// Encode to bytes (X25519 || ML-KEM-768)
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(self.x25519.as_bytes());
@@ -44,7 +43,6 @@ impl HybridPublicKey {
         bytes
     }
 
-    /// Decode from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() != 32 + ML_KEM_PK_SIZE {
             return Err(Error::InvalidKeySize {
@@ -73,18 +71,18 @@ pub fn generate_hybrid_keypair() -> Result<(HybridPublicKey, HybridSecretKey)> {
     let x25519_secret = StaticSecret::random_from_rng(rand::thread_rng());
     let x25519_public = X25519PublicKey::from(&x25519_secret);
 
-    // Generate ML-KEM-768 seed and keypair
+    // Generate ML-KEM-768 seed and derive keypair
     let ml_kem_seed: [u8; ML_KEM_SEED_SIZE] = generate_random_bytes(ML_KEM_SEED_SIZE)?
         .try_into()
         .unwrap();
-    let seed_array: ml_kem::Seed = ml_kem_seed.into();
-    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed_array);
+    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(ml_kem_seed.into());
     let ek = dk.encapsulation_key();
-
+    let ek_bytes = ek.to_bytes();
+    
     Ok((
         HybridPublicKey {
             x25519: x25519_public,
-            ml_kem: ek.to_bytes().to_vec(),
+            ml_kem: ek_bytes.to_vec(),
         },
         HybridSecretKey {
             x25519: x25519_secret,
@@ -116,10 +114,12 @@ pub fn encrypt_pqc(
             got: recipient_public_key.ml_kem.len(),
         })?;
     
-    // Convert to ml_kem's internal array type
-    use ml_kem::kem::crypto_common::generic_array::GenericArray;
-    let ek = ml_kem::EncapsulationKey::<MlKem768>::from(GenericArray::from(*ek_bytes));
-    let (ct, ss) = ek.encapsulate_with_rng(&mut rand_core::OsRng);
+    // Convert array to ml_kem's internal type using Into
+    let ek_array: Array<u8, _> = (*ek_bytes).into();
+    let ek = ml_kem::EncapsulationKey::<MlKem768>::from(ek_array);
+    
+    // Encapsulate using rand's thread_rng
+    let (ct, ss) = ek.encapsulate_with_rng(&mut rand::thread_rng());
 
     // Combine shared secrets using HKDF
     let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
@@ -179,10 +179,9 @@ pub fn decrypt_pqc(
         .try_into()
         .map_err(|_| Error::InvalidCiphertext)?;
     
-    use ml_kem::kem::crypto_common::generic_array::GenericArray;
-    let ct = ml_kem::Ciphertext::<MlKem768>::from(GenericArray::from(*ct_bytes));
-    let seed_array: ml_kem::Seed = secret_key.ml_kem_seed.into();
-    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(seed_array);
+    let ct_array: Array<u8, _> = (*ct_bytes).into();
+    let ct = ml_kem::Ciphertext::<MlKem768>::from(ct_array);
+    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(secret_key.ml_kem_seed.into());
     let ss = dk.decapsulate(&ct);
 
     // Combine shared secrets

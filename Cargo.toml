@@ -16,14 +16,14 @@ authors = ["Ajain Vivek <1182600+ajainvivek@users.noreply.github.com>"]
 [workspace.dependencies]
 # Crypto
 ml-kem = "0.3"
+hybrid-array = "0.4"
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
 sha3 = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
 zeroize = { version = "1", features = ["derive"] }
-rand = "0.8"
-rand_core = "0.6"
+rand = "0.10"
 getrandom = { version = "0.2", features = ["js"] }
 
 # Serialization
