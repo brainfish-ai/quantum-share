@@ -1,7 +1,28 @@
-# Quantum Share by Brainfish
+<p align="center">
+  <a href="https://share.brainfish.ai">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+      <img src="docs/assets/logo.svg" alt="Quantum Share logo: an isometric lattice cube" width="96" height="96">
+    </picture>
+  </a>
+</p>
 
-[![CI](https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml/badge.svg)](https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<h1 align="center">Quantum Share</h1>
+
+<p align="center">Post-quantum, zero-knowledge secrets that open once.</p>
+
+<p align="center">
+  <a href="https://share.brainfish.ai"><strong>Live site</strong></a> ·
+  <a href="https://share.brainfish.ai/how-it-works">How it works</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="https://github.com/brainfish-ai/quantum-share/releases">Releases</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml"><img src="https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <a href="https://github.com/brainfish-ai/quantum-share/releases/latest"><img src="https://img.shields.io/static/v1?label=release&message=v1.0.0&color=4d7c0f" alt="Latest release"></a> <!-- x-release-please-version -->
+</p>
 
 Send a password, API key or file as a link that opens once. Your browser encrypts it before upload, the
 key stays in the part of the link after `#`, and the server deletes the ciphertext after it's read or
