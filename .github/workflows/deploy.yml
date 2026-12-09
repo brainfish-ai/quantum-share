@@ -1,0 +1,120 @@
+name: Deploy
+
+# Staging on every push to main; production on a v* tag or by hand.
+# Setup, secrets and DNS: docs/deploy-cloudflare.md.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+    concurrency:
+      group: deploy-${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check settings
+        env:
+          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
+          STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
+        run: |
+          missing=0
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            [ -n "${!name}" ] || { echo "::error::Repository secret $name isn't set"; missing=1; }
+          done
+          if [ "$TARGET" = production ]; then
+            echo "$SAAS_ZONE" | grep -Eq '^[a-z0-9.-]+\.[a-z]{2,}$' \
+              || { echo "::error::Repository variable CLOUDFLARE_SAAS_ZONE must be the SaaS zone name, such as example.com"; missing=1; }
+          elif [ -z "$STAGING_PUBLIC_URL" ]; then
+            echo "::warning::STAGING_PUBLIC_URL isn't set, so staging has email turned off"
+          fi
+          exit $missing
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack,worker-build
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            crates/quantum-share-worker/package-lock.json
+
+      - name: Build web app
+        working-directory: web
+        run: npm ci && npm run wasm && npm run build
+
+      - name: Install wrangler
+        working-directory: crates/quantum-share-worker
+        run: npm ci
+
+      - name: Point the production route at the SaaS zone
+        if: env.TARGET == 'production'
+        working-directory: crates/quantum-share-worker
+        env:
+          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
+        run: |
+          sed -i "s/__CLOUDFLARE_SAAS_ZONE__/$SAAS_ZONE/" wrangler.jsonc
+          grep -n '"zone_name"' wrangler.jsonc
+
+      - name: Deploy
+        working-directory: crates/quantum-share-worker
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+          STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          args=(--env "$TARGET")
+          [ "$TARGET" = staging ] && [ -n "$STAGING_PUBLIC_URL" ] && args+=(--var "PUBLIC_URL:$STAGING_PUBLIC_URL")
+          [ -n "$TURNSTILE_SITE_KEY" ] && args+=(--var "TURNSTILE_SITE_KEY:$TURNSTILE_SITE_KEY")
+
+          # Secrets go up with the deploy. Unset ones are left out, so those features stay off.
+          secrets="$RUNNER_TEMP/secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          jq -n --arg resend "$RESEND_API_KEY" --arg turnstile "$TURNSTILE_SECRET_KEY" \
+            '{RESEND_API_KEY: $resend, TURNSTILE_SECRET_KEY: $turnstile} | with_entries(select(.value != ""))' > "$secrets"
+          echo "Uploading secrets: $(jq -r 'keys | join(", ")' "$secrets")"
+          args+=(--secrets-file "$secrets")
+
+          npx wrangler deploy "${args[@]}"
+
+      - name: Check the deployment
+        env:
+          STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
+        run: |
+          url=$([ "$TARGET" = production ] && echo https://share.brainfish.ai || echo "$STAGING_PUBLIC_URL")
+          [ -n "$url" ] || { echo "No public URL to check"; exit 0; }
+          for i in $(seq 1 20); do
+            curl -sf "$url/health" && { echo; curl -sf "$url/api/config"; echo; exit 0; }
+            sleep 5
+          done
+          echo "::error::$url/health didn't answer. For production, check the custom hostname and DNS in docs/deploy-cloudflare.md."
+          exit 1

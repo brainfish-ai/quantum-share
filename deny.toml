@@ -2,8 +2,14 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [advisories]
-# No advisory is ignored. Fix findings by upgrading or replacing the dependency; see SECURITY.md.
-ignore = []
+# Fix findings by upgrading or replacing the dependency; see SECURITY.md. One exception:
+ignore = [
+    # chrono is unmaintained (informational, not a vulnerability). The Cloudflare `worker`
+    # crate 0.9.0, the latest release, depends on it unconditionally; workers-rs PR #1149
+    # replaces it with opt-in Jiff. Only quantum-share-worker uses `worker`, and CI fails if
+    # anything else starts depending on chrono. Remove this when a worker release drops it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono via the worker crate only; see SECURITY.md" },
+]
 
 # Check all crates for unmaintained warnings
 unmaintained = "all"
