@@ -48,4 +48,5 @@ CI runs the same checks. A few rules for this codebase:
 ## Commit messages
 
 Use the [Conventional Commits](https://www.conventionalcommits.org/) prefixes (`feat`, `fix`, `docs`,
-`ci`, and so on) and say what changed and why.
+`ci`, and so on) and say what changed and why. The prefixes set the next version and the changelog: `fix` is a patch, `feat` a minor
+release and `feat!` or a `BREAKING CHANGE:` footer a major one. See [docs/releasing.md](docs/releasing.md).

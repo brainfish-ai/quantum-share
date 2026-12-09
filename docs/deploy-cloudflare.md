@@ -148,14 +148,18 @@ In the repository's **Settings** > **Secrets and variables** > **Actions**:
 | `RESEND_API_KEY` | Secret | Email | A Resend API key with sending access for `share.brainfish.ai` |
 | `TURNSTILE_SECRET_KEY` | Secret | Turnstile | The widget's secret key |
 | `CLOUDFLARE_SAAS_ZONE` | Variable | Production | The SaaS zone's name, such as `example.com` |
-| `STAGING_PUBLIC_URL` | Variable | Staging email | `https://quantum-share-staging.<subdomain>.workers.dev`, known after the first staging deploy |
+| `STAGING_PUBLIC_URL` | Variable | Optional | Overrides staging's `PUBLIC_URL`, which `wrangler.jsonc` sets to https://quantum-share-staging.brainfish-pty-ltd.workers.dev |
 | `TURNSTILE_SITE_KEY` | Variable | Turnstile | The widget's site key |
 
-The deploy workflow uses GitHub environments named `staging` and `production`; GitHub creates them on the first
-run. Add required reviewers to `production` if deploys should need an approval.
+The deploy workflow uses GitHub environments named `staging` and `production`. Create `production` yourself
+before the first release, with required reviewers, as [docs/releasing.md](releasing.md#one-time-setup)
+describes; otherwise GitHub creates it on the first run with no protection.
 
-Without `RESEND_API_KEY` (or, on staging, without `STAGING_PUBLIC_URL`) email is off: the web app hides the email
-options and the API answers `503 email_unavailable`. Without both Turnstile values, Turnstile is off.
+Email needs both `RESEND_API_KEY` and a `PUBLIC_URL`, because links in emails are built from `PUBLIC_URL` and
+never from the request's Host header. Without either, the web app hides the email options, the API answers
+`503 email_unavailable`, and the Worker logs a warning when a key is set without a URL. After each deploy the
+workflow fails if `RESEND_API_KEY` is set but `/api/config` reports email off. Without both Turnstile values,
+Turnstile is off.
 
 ## DNS records in Vercel
 
@@ -178,21 +182,21 @@ records. Cloudflare renews the certificate over the CNAME. Keep them if you'd ra
 
 `.github/workflows/deploy.yml` builds the web app and the Worker and runs `wrangler deploy`:
 
-- **Staging**: every push to `main`. Served at `https://quantum-share-staging.<subdomain>.workers.dev`.
-- **Production**: a tag such as `v1.0.0`, or **Actions** > **Deploy** > **Run workflow** > `production`. Served at
-  https://share.brainfish.ai.
+- **Staging**: every push to `main`. Served at https://quantum-share-staging.brainfish-pty-ltd.workers.dev.
+- **Production**: each release, after a reviewer approves the `production` environment
+  ([docs/releasing.md](releasing.md)). **Actions** > **Deploy** > **Run workflow** > `production` also works, with
+  a tag in **ref**. Served at https://share.brainfish.ai.
 
-Secrets are uploaded with each deploy, from the GitHub secrets. After deploying, the workflow checks
-`/health` on the public URL, so the first production run fails until the DNS records are in and the certificate
-is active.
+Secrets are uploaded with each deploy, from the GitHub secrets, through a file only the deploy step can read.
+After deploying, the workflow checks `/health` and `/api/config` on the public URL, so the first production run
+fails until the DNS records are in and the certificate is active.
 
 The first time, in this order:
 
 1. Create the R2 buckets, the token and the GitHub secrets.
-2. Push to `main` (or run the workflow for `staging`). Copy the workers.dev URL from the log into
-   `STAGING_PUBLIC_URL` and run it again to turn on staging email.
+2. Push to `main` (or run the workflow for `staging`) and check that staging works, including email.
 3. Set up the SaaS zone and custom hostname, add the DNS records in Vercel, and wait for both to be **Active**.
-4. Set `CLOUDFLARE_SAAS_ZONE` and deploy production.
+4. Set `CLOUDFLARE_SAAS_ZONE`, create the `production` environment, and cut the first release.
 
 To roll back: `npx wrangler rollback --env production` from `crates/quantum-share-worker`, or pick an earlier
 version under **Workers & Pages** > **quantum-share-production** > **Deployments**.
