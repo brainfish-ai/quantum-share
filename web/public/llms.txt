@@ -8,6 +8,7 @@
 - Request: make a link that asks someone to send you a secret. Their browser encrypts the reply for your browser only.
 - Email: the link can be emailed without its key, so the email alone can't open the secret.
 - CLI: `qshare` does the same from a terminal and works with links made in the browser.
+- MCP: `qshare mcp` is a local stdio MCP server, so AI agents can share and open secrets, and request and collect them. It encrypts on the agent's machine; there's no hosted MCP endpoint, because it would see the plaintext.
 
 ## Cryptography
 

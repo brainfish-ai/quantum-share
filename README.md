@@ -168,6 +168,32 @@ It uses https://share.brainfish.ai unless you point it at another server with `-
 `QSHARE_SERVER` (for local development, `http://localhost:3000`). Links and key files work in both the CLI and the
 browser.
 
+## MCP server
+
+`qshare mcp` is a local [MCP](https://modelcontextprotocol.io) server, so AI agents can share and open
+secrets: `share_secret`, `open_secret`, `create_request`, `reply_to_request`, `collect_reply` and
+`list_requests`. Your client starts it over stdio, and it encrypts and decrypts on your machine with
+the same code as the CLI, so the server still only sees ciphertext. There's no hosted MCP endpoint,
+because one would have to see the plaintext.
+
+```bash
+claude mcp add --transport stdio --scope user quantum-share -- qshare mcp   # Claude Code
+```
+
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json`) take the same entry, and
+VS Code takes it in `~/.copilot/mcp-config.json` or `.mcp.json` with `"type": "stdio"` added:
+
+```json
+{
+  "mcpServers": {
+    "quantum-share": { "command": "qshare", "args": ["mcp"] }
+  }
+}
+```
+
+Secrets that the agent shares or opens go through the model's context. [docs/mcp.md](docs/mcp.md)
+covers the tools, what the model sees, where request keys are kept and why it runs locally.
+
 ## API
 
 All bodies are JSON. Errors are `{"error": "<code>", "message": "..."}`.
