@@ -55,7 +55,8 @@ impl HybridPublicKey {
 
 impl Zeroize for HybridSecretKey {
     fn zeroize(&mut self) {
-        self.x25519.zeroize();
+        // StaticSecret zeroizes itself on drop, so replacing it wipes the old value.
+        self.x25519 = StaticSecret::from([0u8; 32]);
         self.ml_kem_seed.zeroize();
     }
 }
