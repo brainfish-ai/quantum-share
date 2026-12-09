@@ -1,0 +1,16 @@
+# cargo-audit configuration
+# https://docs.rs/cargo-audit/latest/cargo_audit/
+
+[advisories]
+# Ignore specific advisories
+ignore = [
+    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 vulnerability
+    # We only use x25519-dalek which uses x-only operations (unaffected per advisory)
+    # "x-only multiplication used in x25519-dalek is unaffected"
+    "RUSTSEC-2026-0620",
+]
+
+# Unmaintained crates are warnings
+ignore-warning = [
+    "RUSTSEC-2026-0543",  # chrono unmaintained - transitive dependency via fred (Redis client)
+]

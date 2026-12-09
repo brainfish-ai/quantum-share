@@ -1,0 +1,32 @@
+# cargo-deny configuration
+# https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+# Ignore specific advisories
+ignore = [
+    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 vulnerability
+    # We only use x25519-dalek which uses x-only operations (unaffected per advisory)
+    # "x-only multiplication used in x25519-dalek is unaffected"
+    "RUSTSEC-2026-0620",
+]
+
+# Unmaintained crates are warnings, not errors
+unmaintained = "warn"
+
+[licenses]
+# Accept common open source licenses
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "CC0-1.0",
+    "0BSD",
+    "Unicode-3.0",
+]
+
+[sources]
+# Allow crates.io
+unknown-registry = "deny"
+unknown-git = "deny"

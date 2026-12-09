@@ -11,11 +11,15 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates/quantum-share-core/Cargo.toml crates/quantum-share-core/
 COPY crates/quantum-share-api/Cargo.toml crates/quantum-share-api/
+COPY crates/quantum-share-wasm/Cargo.toml crates/quantum-share-wasm/
+COPY crates/quantum-share-cli/Cargo.toml crates/quantum-share-cli/
 
 # Build dependencies (cache layer)
-RUN mkdir -p crates/quantum-share-core/src crates/quantum-share-api/src && \
+RUN mkdir -p crates/quantum-share-core/src crates/quantum-share-api/src crates/quantum-share-wasm/src crates/quantum-share-cli/src && \
     echo "fn main() {}" > crates/quantum-share-api/src/main.rs && \
+    echo "fn main() {}" > crates/quantum-share-cli/src/main.rs && \
     echo "pub fn dummy() {}" > crates/quantum-share-core/src/lib.rs && \
+    echo "pub fn dummy() {}" > crates/quantum-share-wasm/src/lib.rs && \
     cargo build --release -p quantum-share-api && \
     rm -rf crates/*/src
 
