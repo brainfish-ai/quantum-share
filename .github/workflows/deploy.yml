@@ -68,17 +68,12 @@ jobs:
 
       - name: Check settings
         env:
-          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
           HAS_RESEND: ${{ secrets.RESEND_API_KEY != '' }}
         run: |
           missing=0
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
             [ -n "${!name}" ] || { echo "::error::Secret $name isn't set"; missing=1; }
           done
-          if [ "$TARGET" = production ]; then
-            echo "$SAAS_ZONE" | grep -Eq '^[a-z0-9.-]+\.[a-z]{2,}$' \
-              || { echo "::error::Variable CLOUDFLARE_SAAS_ZONE must be the SaaS zone name, such as example.com"; missing=1; }
-          fi
           [ "$HAS_RESEND" = true ] || echo "::warning::RESEND_API_KEY isn't set, so $TARGET has email turned off"
           echo "Deploying $(git rev-parse --short HEAD) ($(git describe --tags --always)) to $TARGET"
           exit $missing
@@ -107,14 +102,10 @@ jobs:
         working-directory: crates/quantum-share-worker
         run: npm ci
 
-      - name: Point the production route at the SaaS zone
-        if: env.TARGET == 'production'
+      # Production must go out on share.brainfish.ai/* on the brainfi.sh SaaS zone, never workers.dev.
+      - name: Check the routes and public URL
         working-directory: crates/quantum-share-worker
-        env:
-          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
-        run: |
-          sed -i "s/__CLOUDFLARE_SAAS_ZONE__/$SAAS_ZONE/" wrangler.jsonc
-          grep -n '"zone_name"' wrangler.jsonc
+        run: node check-config.mjs "$TARGET"
 
       - name: Deploy
         working-directory: crates/quantum-share-worker
@@ -160,6 +151,10 @@ jobs:
                 echo "::error::RESEND_API_KEY is set but $url has email turned off. Check PUBLIC_URL for $TARGET in wrangler.jsonc and the Worker logs."
                 exit 1
               fi
+              curl -sfI "$url/s/check" | grep -qi "x-robots-tag: noindex, nofollow" \
+                || { echo "::error::$url/s/* is missing X-Robots-Tag: noindex, nofollow"; exit 1; }
+              curl -sf "$url/robots.txt" | grep -q "Disallow: /s/" \
+                || { echo "::error::$url/robots.txt doesn't disallow /s/"; exit 1; }
               exit 0
             fi
             sleep 5

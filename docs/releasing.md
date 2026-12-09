@@ -72,7 +72,7 @@ Do these before merging the first release pull request.
    echo "$TOKEN" | docker login ghcr.io -u <user> --password-stdin
    ```
 
-The Cloudflare secrets, `CLOUDFLARE_SAAS_ZONE` and the DNS records are in
+The Cloudflare secrets, the custom hostname and the DNS records are in
 [deploy-cloudflare.md](deploy-cloudflare.md).
 
 ## Cutting a release

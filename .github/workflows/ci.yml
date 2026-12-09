@@ -230,6 +230,8 @@ jobs:
         run: |
           npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run
           npx wrangler deploy --dry-run --env production --outdir .wrangler/dry-run
+          node check-config.mjs staging
+          node check-config.mjs production
 
       - name: Install Chromium
         working-directory: web
@@ -262,6 +264,13 @@ jobs:
           grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
           grep -qi "strict-transport-security: max-age=31536000" headers.txt
           grep -qi "cache-control: no-cache" headers.txt
+          grep -qi "referrer-policy: no-referrer" headers.txt
+          grep -qi "x-robots-tag: noindex, nofollow" headers.txt
+          curl -sfI http://127.0.0.1:8787/api/config | grep -qi "x-robots-tag: noindex, nofollow"
+          if curl -sfI http://127.0.0.1:8787/ | grep -qi "x-robots-tag"; then echo "::error::/ must be indexable"; exit 1; fi
+          for file in robots.txt sitemap.xml llms.txt site.webmanifest favicon.ico og-image.png; do
+            curl -sf -o /dev/null "http://127.0.0.1:8787/$file"
+          done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/assets/missing.js)" = 404
           curl -sfI http://127.0.0.1:8788/ | grep -qi "frame-src https://challenges.cloudflare.com"
 
@@ -321,7 +330,11 @@ jobs:
           curl -sfI http://127.0.0.1:8080/s/some-id | tee headers.txt
           grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
           grep -qi "referrer-policy: no-referrer" headers.txt
+          grep -qi "x-robots-tag: noindex, nofollow" headers.txt
+          curl -sfI http://127.0.0.1:8080/api/config | grep -qi "x-robots-tag: noindex, nofollow"
+          if curl -sfI http://127.0.0.1:8080/ | grep -qi "x-robots-tag"; then echo "::error::/ must be indexable"; exit 1; fi
           curl -sf http://127.0.0.1:8080/ | grep -q "Quantum Share by Brainfish"
+          curl -sf http://127.0.0.1:8080/robots.txt | grep -q "Disallow: /s/"
           # The WASM module is served with the right type
           wasm=$(docker exec web sh -c 'ls /usr/share/nginx/html/assets | grep "\.wasm$"')
           curl -sfI "http://127.0.0.1:8080/assets/$wasm" | grep -qi "content-type: application/wasm"

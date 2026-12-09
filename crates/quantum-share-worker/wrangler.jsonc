@@ -68,9 +68,10 @@
     "production": {
       "workers_dev": false,
       "preview_urls": false,
-      // share.brainfish.ai is a Cloudflare for SaaS custom hostname on our SaaS zone. The
-      // deploy workflow replaces the placeholder with the CLOUDFLARE_SAAS_ZONE repo variable.
-      "routes": [{ "pattern": "share.brainfish.ai/*", "zone_name": "__CLOUDFLARE_SAAS_ZONE__" }],
+      // share.brainfish.ai is a Cloudflare for SaaS custom hostname on the brainfi.sh zone, with
+      // fallback origin qs-origin.brainfi.sh. A route on the SaaS zone that names the custom
+      // hostname sends its traffic to this Worker. See docs/deploy-cloudflare.md.
+      "routes": [{ "pattern": "share.brainfish.ai/*", "zone_name": "brainfi.sh" }],
       "durable_objects": {
         "bindings": [
           { "name": "SECRETS", "class_name": "SecretObject" },
