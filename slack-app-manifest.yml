@@ -1,0 +1,70 @@
+# Slack App Manifest for Quantum Share
+# 
+# Use this manifest to create the Quantum Share Slack app in your workspace.
+# Go to https://api.slack.com/apps and click "Create New App" > "From an app manifest".
+#
+# After creating the app:
+# 1. Copy the Client ID, Client Secret, and Signing Secret to your Worker secrets
+# 2. Set the OAuth Redirect URL to: https://share.brainfish.ai/slack/oauth/callback
+# 3. For self-hosting, replace share.brainfish.ai with your domain throughout
+
+display_information:
+  name: Quantum Share
+  description: Share secrets securely. Links open once and the server never sees plaintext or keys.
+  background_color: "#1a1a1a"
+  long_description: >
+    Quantum Share lets you share passwords, API keys, and files as one-time links. 
+    Your browser encrypts before upload, the key stays in the URL fragment after #, 
+    and the server deletes the ciphertext after it's read or when it expires.
+    
+    
+    Commands:
+    
+    • /qshare — Share a secret. Opens the web app where you encrypt.
+    
+    • /qshare @user or /qshare #channel — Share with a specific person or channel.
+    
+    • /qshare request @user — Request a secret with post-quantum encryption (ML-KEM-768 + X25519).
+    
+    • /qshare help — Show help text.
+    
+    
+    Security:
+    
+    The server and Slack never see plaintext or encryption keys. Links open once. 
+    Secrets expire in 1 hour to 1 week. What Slack can see: the link it posts and 
+    metadata (who shared with whom, when), but never the secret itself.
+    
+    
+    Learn more at https://share.brainfish.ai/security
+
+features:
+  bot_user:
+    display_name: Quantum Share
+    always_online: true
+  slash_commands:
+    - command: /qshare
+      description: Share a secret or request one securely
+      usage_hint: "[optional: @user or 'request @user']"
+      should_escape: false
+
+oauth_config:
+  redirect_urls:
+    - https://share.brainfish.ai/slack/oauth/callback
+  scopes:
+    bot:
+      - commands
+      - chat:write
+      - users:read
+
+settings:
+  event_subscriptions:
+    request_url: https://share.brainfish.ai/slack/events
+    bot_events:
+      - app_uninstalled
+      - tokens_revoked
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: true

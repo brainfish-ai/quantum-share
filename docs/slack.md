@@ -1,0 +1,170 @@
+# Slack Integration
+
+Quantum Share can be installed as a Slack app, letting teams share secrets securely without leaving Slack.
+
+## How it works
+
+1. **Share a secret**: `/qshare` or `/qshare @user` opens the web app in your browser where you encrypt before upload. After creating the one-time link, you can copy it or have the app post it to Slack.
+
+2. **Request a secret**: `/qshare request @user` creates a post-quantum request (ML-KEM-768 + X25519). Your browser generates and keeps the private key. The other person's browser encrypts their reply to your public key.
+
+3. **Help**: `/qshare help` explains the commands.
+
+## Security
+
+The core rule: **the server and Slack never see plaintext or encryption keys.**
+
+- **Don't type secrets into Slack.** The app refuses to process commands that look like they might contain secrets and tells the user to use the button instead, which opens the web app where encryption happens before upload.
+
+- **Encryption happens in the browser.** The share and request flows both open the web app. Your browser encrypts before sending anything to the server.
+
+- **Keys stay in the URL fragment.** Browsers don't send the part after `#` to servers, and Slack's link previews can't burn one-time secrets because the web app asks for confirmation before decrypting.
+
+- **Context tokens are signed and short-lived.** When you click the button from `/qshare`, the app creates a signed token that identifies your workspace, your user, and optionally the target channel or person. The token expires after 5 minutes and can only be used once. It opens the web app with that context pre-filled, so after you encrypt and create the link, the app can post it to the right place.
+
+- **Workspace bot tokens are encrypted at rest.** When a workspace installs the app via OAuth, the Worker encrypts its bot token with a secret key before storing it in KV. The token is only decrypted when the app needs to post a message on behalf of that workspace.
+
+- **Request signatures are verified.** Every request from Slack (slash commands, events, OAuth callback) is verified against Slack's signature with a timestamp replay window, so the Worker only acts on requests that came from Slack within the last 5 minutes.
+
+## What Slack can see
+
+Slack can see:
+
+- The one-time link when it's posted to a channel or DM (the link itself, not the key or the secret).
+- Metadata: who ran `/qshare`, in which channel, and when.
+- The fact that someone requested a secret from someone else.
+
+Slack **cannot** see:
+
+- The secret itself (encrypted in your browser before upload).
+- The encryption key (travels in the URL fragment, which browsers don't send).
+- Passphrases.
+- File names or file contents (encrypted).
+
+## Installing the app
+
+### For users (share.brainfish.ai)
+
+Go to https://share.brainfish.ai/slack and click "Add to Slack". The app requests these permissions:
+
+- `commands` — to register `/qshare`
+- `chat:write` — to post the link on your behalf after you encrypt
+- `users:read` — to look up user names for DMs
+
+### For self-hosters
+
+#### 1. Create the Slack app
+
+1. Go to https://api.slack.com/apps and click **Create New App** > **From an app manifest**.
+2. Choose your workspace (you can distribute to other workspaces later).
+3. Paste the contents of [`slack-app-manifest.yml`](../slack-app-manifest.yml).
+4. Replace `share.brainfish.ai` with your domain in:
+   - OAuth redirect URL
+   - Event subscriptions request URL
+5. Review and create the app.
+
+The manifest sets up the bot scopes, slash command, and event subscriptions.
+
+#### 2. Copy credentials to Worker secrets
+
+In your Slack app's settings:
+
+- **Basic Information** > **App Credentials**: copy the **Client ID**, **Client Secret**, and **Signing Secret**.
+- Generate a 32-byte encryption key for workspace tokens: `openssl rand -hex 32`
+
+Set these as Worker secrets (never commit them):
+
+```bash
+cd crates/quantum-share-worker
+npx wrangler secret put SLACK_CLIENT_ID --env production
+npx wrangler secret put SLACK_CLIENT_SECRET --env production
+npx wrangler secret put SLACK_SIGNING_SECRET --env production
+npx wrangler secret put SLACK_TOKEN_ENCRYPTION_KEY --env production
+```
+
+For staging, use `--env staging`.
+
+#### 3. Create KV namespaces
+
+```bash
+npx wrangler kv namespace create SLACK_WORKSPACES --env production
+npx wrangler kv namespace create SLACK_NONCES --env production
+# Repeat for staging with --env staging
+```
+
+Each command outputs a namespace ID. Put those IDs in `wrangler.jsonc` where it says `REPLACE_WITH_PROD_WORKSPACES_ID` and `REPLACE_WITH_PROD_NONCES_ID` (and the staging equivalents).
+
+#### 4. Deploy
+
+```bash
+npx wrangler deploy --env production
+```
+
+The Slack app is now live at `https://your-domain.com/slack`. Test it in your workspace, then distribute it from **Manage Distribution** in the app settings if you want other workspaces to install it.
+
+## Endpoints
+
+All endpoints verify Slack's request signature and timestamp before processing.
+
+| Path | Purpose |
+| --- | --- |
+| `GET /slack` | Installation page with "Add to Slack" button |
+| `GET /slack/oauth/callback` | OAuth redirect; exchanges code for access token and stores encrypted bot token |
+| `POST /slack/command` | Handles `/qshare` slash command |
+| `POST /slack/events` | Receives `app_uninstalled` and `tokens_revoked` events; deletes workspace data |
+| `POST /slack/verify` | Verifies and consumes a context token (used by the web app) |
+
+## Uninstalling
+
+When a workspace uninstalls the app or Slack revokes its tokens, the Worker receives an event and deletes the workspace's encrypted bot token from KV. No other data is kept: context tokens expire after 5 minutes, and secrets and requests follow the same expiry rules as the rest of Quantum Share (1 hour to 1 week).
+
+## Development
+
+To test locally with `wrangler dev`:
+
+1. Create a Slack app in a test workspace using the manifest.
+2. Use ngrok or Cloudflare Tunnel to expose `localhost:8787` with HTTPS, because Slack requires HTTPS for OAuth and event URLs.
+3. Set the OAuth redirect and event request URL to your tunnel.
+4. Set the secrets with `npx wrangler secret put <name>`.
+5. Run `npx wrangler dev`.
+
+The slash command will work, but posting the link back to Slack needs the bot token, so test the full flow by installing the app in a workspace.
+
+## Security checklist
+
+Before going live:
+
+- [ ] Slack secrets (`SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, `SLACK_TOKEN_ENCRYPTION_KEY`) are set as Worker secrets, never committed.
+- [ ] The token encryption key is 32 random bytes, generated with `openssl rand -hex 32`.
+- [ ] KV namespaces are created and their IDs are in `wrangler.jsonc`.
+- [ ] Request signature verification is on (it is, by default).
+- [ ] Context tokens expire after 5 minutes (they do).
+- [ ] The web app's `/upload` and `/request` pages check the `slack_context` query parameter, verify the token, and mark it as used.
+
+## Troubleshooting
+
+**"The server and Slack never see plaintext or keys" — how is that possible?**
+
+The Slack app is a convenience wrapper around the existing web flows. When you run `/qshare`, the app doesn't ask you to paste a secret into Slack. It gives you a button that opens the web app in your browser, where you type the secret and encrypt it before it leaves your machine. The signed context token tells the web app which workspace and user you are, so after you create the link, the app can optionally post it to the channel or DM for you. The secret itself, the key, and any passphrase stay out of Slack and the server's logs.
+
+**Slash command returns "Failed to verify signature"**
+
+Check that `SLACK_SIGNING_SECRET` is set correctly and matches the **Signing Secret** in your app's **Basic Information** > **App Credentials**. If the secret is correct, check the Worker's logs for the timestamp difference; requests older than 5 minutes are rejected to prevent replay attacks.
+
+**OAuth fails with "invalid_client"**
+
+The `SLACK_CLIENT_ID` or `SLACK_CLIENT_SECRET` is wrong or not set. Double-check them in **Basic Information** > **App Credentials**.
+
+**Context token expired**
+
+Context tokens last 5 minutes. If you open the web app from a `/qshare` button and wait longer than that before creating the secret, the token expires. Run `/qshare` again.
+
+**Can't post the link back to Slack**
+
+The workspace's bot token is missing or invalid. Check:
+
+- The app is installed in the workspace (re-install if needed).
+- The Worker's KV namespace has the workspace entry (`wrangler kv key get --binding SLACK_WORKSPACES "team:<team_id>"`).
+- The bot token decrypts correctly (the encryption key hasn't changed since install).
+
+If the token was revoked, Slack sends a `tokens_revoked` event and the Worker deletes the entry. The workspace needs to re-install the app.

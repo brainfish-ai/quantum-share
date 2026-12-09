@@ -1,0 +1,367 @@
+//! Slack route handlers
+//!
+//! All routes verify Slack signatures before processing.
+
+use crate::{
+    error::ApiError,
+    slack::{
+        create_context_token, decrypt_token, encrypt_token, help_text, router_support::SlackBackend,
+        verify_context_token, verify_slack_signature, CommandResponse, OAuthCallback, SlackConfig,
+        SlashCommand, WorkspaceInstall,
+    },
+};
+use axum::{
+    body::Bytes,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Form, Json,
+};
+use serde::{Deserialize, Serialize};
+use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use tracing::{debug, warn};
+
+pub use crate::backend::Result;
+
+const SLACK_API_BASE: &str = "https://slack.com/api";
+
+pub struct SlackState<B> {
+    pub backend: B,
+    pub config: Arc<SlackConfig>,
+    pub public_url: String,
+}
+
+impl<B: Clone> Clone for SlackState<B> {
+    fn clone(&self) -> Self {
+        Self {
+            backend: self.backend.clone(),
+            config: self.config.clone(),
+            public_url: self.public_url.clone(),
+        }
+    }
+}
+
+/// Extract and verify Slack signature from request
+fn verify_signature(
+    config: &SlackConfig,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<()> {
+    let signature = headers
+        .get("x-slack-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            ApiError::Forbidden(
+                "missing_signature",
+                "request is missing Slack signature".into(),
+            )
+        })?;
+
+    let timestamp = headers
+        .get("x-slack-request-timestamp")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            ApiError::Forbidden(
+                "missing_timestamp",
+                "request is missing timestamp".into(),
+            )
+        })?;
+
+    verify_slack_signature(&config.signing_secret, signature, timestamp, body)
+}
+
+/// OAuth installation page
+pub async fn install_page() -> impl IntoResponse {
+    let html = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Install Quantum Share for Slack</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 600px;
+            margin: 80px auto;
+            padding: 0 20px;
+            line-height: 1.6;
+        }
+        h1 { font-size: 2em; margin-bottom: 0.5em; }
+        p { margin-bottom: 1em; color: #333; }
+        .btn {
+            display: inline-block;
+            background: #611f69;
+            color: white;
+            padding: 12px 24px;
+            text-decoration: none;
+            border-radius: 4px;
+            font-weight: 600;
+            margin-top: 20px;
+        }
+        .btn:hover { background: #4a154b; }
+        .security-note {
+            margin-top: 40px;
+            padding: 16px;
+            background: #f8f8f8;
+            border-left: 4px solid #611f69;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <h1>Add Quantum Share to Slack</h1>
+    <p>Share secrets securely with your team. The server never sees plaintext or encryption keys.</p>
+    <ul>
+        <li><strong>/qshare</strong> — Share a secret. Encryption happens in your browser.</li>
+        <li><strong>/qshare request @user</strong> — Request a secret with post-quantum encryption.</li>
+    </ul>
+    <p>Links open once and expire in 1 hour to 1 week.</p>
+    <a href="OAUTH_URL" class="btn">Add to Slack</a>
+    <div class="security-note">
+        <strong>What Slack can see:</strong> The link it posts and metadata (who shared with whom, when), but never the secret itself.
+        <a href="https://share.brainfish.ai/security">Learn more</a>
+    </div>
+</body>
+</html>"#;
+
+    ([("content-type", "text/html; charset=utf-8")], html)
+}
+
+/// OAuth callback handler - must be implemented by backend with HTTP client
+pub type OAuthHandler<B> =
+    fn(State<SlackState<B>>, Query<OAuthCallback>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send>>;
+
+pub fn create_oauth_callback_success_page() -> String {
+    r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Installation Complete</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 600px;
+            margin: 80px auto;
+            padding: 0 20px;
+            text-align: center;
+        }
+        h1 { color: #2ea44f; }
+        p { margin-top: 1em; color: #333; line-height: 1.6; }
+    </style>
+</head>
+<body>
+    <h1>✓ Installation Complete</h1>
+    <p>Quantum Share is now installed in your workspace.</p>
+    <p>Try <strong>/qshare help</strong> in any channel to get started.</p>
+</body>
+</html>"#
+        .to_string()
+}
+
+/// Handle /qshare slash command
+pub async fn slash_command<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<CommandResponse>> {
+    // Verify signature
+    verify_signature(&state.config, &headers, &body)?;
+
+    // Parse form data
+    let command: SlashCommand = serde_urlencoded::from_bytes(&body).map_err(|e| {
+        ApiError::BadRequest("invalid_payload", format!("failed to parse command: {e}"))
+    })?;
+
+    debug!(team_id = %command.team_id, user_id = %command.user_id, text = %command.text, "slash command");
+
+    // Check if workspace is installed
+    let install = state
+        .backend
+        .get_workspace_install(&command.team_id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::NotFound // Slack removed the app
+        })?;
+
+    let text = command.text.trim();
+
+    // Parse command
+    if text == "help" || text.is_empty() && command.text.is_empty() {
+        return Ok(Json(CommandResponse::ephemeral(help_text())));
+    }
+
+    // Check for secret-like text in the command line
+    if !text.is_empty()
+        && (text.len() > 20
+            || text.contains("password")
+            || text.contains("secret")
+            || text.contains("token")
+            || text.contains("key"))
+    {
+        return Ok(Json(CommandResponse::ephemeral(
+            "⚠️ *Don't paste secrets into the command.*\n\n\
+             Slack would receive the plaintext. Use the button below instead — \
+             it opens the web app where you encrypt before upload.",
+        )));
+    }
+
+    // Parse target (@user or #channel)
+    let target = if text.starts_with("<@") || text.starts_with("<#") {
+        let end = text.find('>').unwrap_or(text.len());
+        Some(text[2..end].split('|').next().unwrap_or("").to_string())
+    } else {
+        None
+    };
+
+    // Check for request flow
+    if text.starts_with("request") {
+        let target = target.or_else(|| {
+            // Extract @user after "request"
+            let after_request = text.strip_prefix("request")?.trim();
+            if after_request.starts_with("<@") {
+                let end = after_request.find('>')?;
+                Some(after_request[2..end].split('|').next()?.to_string())
+            } else {
+                None
+            }
+        });
+
+        if target.is_none() {
+            return Ok(Json(CommandResponse::ephemeral(
+                "To request a secret, mention a user: `/qshare request @user`",
+            )));
+        }
+
+        // Create signed context token for request flow
+        let context_token =
+            create_context_token(&state.config, &command.team_id, &command.user_id, target)?;
+        let url = format!(
+            "{}/request?slack_context={}",
+            state.public_url, context_token
+        );
+
+        return Ok(Json(
+            CommandResponse::ephemeral("Click below to create your request. Your browser generates a post-quantum key pair and keeps the private key.")
+                .with_button("Create Request", &url)
+        ));
+    }
+
+    // Share flow: create signed context token
+    let context_token =
+        create_context_token(&state.config, &command.team_id, &command.user_id, target)?;
+    let url = format!(
+        "{}/upload?slack_context={}",
+        state.public_url, context_token
+    );
+
+    let message = if target.is_some() {
+        "Click below to encrypt and share. Your browser encrypts before upload — the server never sees plaintext."
+    } else {
+        "Click below to encrypt your secret. After uploading, you can copy the link or post it here."
+    };
+
+    Ok(Json(
+        CommandResponse::ephemeral(message).with_button("Encrypt & Share", &url),
+    ))
+}
+
+/// Handle Slack events (app_uninstalled, tokens_revoked, etc.)
+#[derive(Deserialize)]
+struct EventPayload {
+    #[serde(rename = "type")]
+    event_type: String,
+    team_id: Option<String>,
+    event: Option<Event>,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    #[serde(rename = "type")]
+    event_type: String,
+}
+
+pub async fn events<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response> {
+    // Verify signature
+    verify_signature(&state.config, &headers, &body)?;
+
+    let payload: EventPayload = serde_json::from_slice(&body)?;
+
+    // Handle URL verification challenge
+    if payload.event_type == "url_verification" {
+        #[derive(Deserialize)]
+        struct Challenge {
+            challenge: String,
+        }
+        let challenge: Challenge = serde_json::from_slice(&body)?;
+        return Ok(Json(serde_json::json!({ "challenge": challenge.challenge })).into_response());
+    }
+
+    // Handle app_uninstalled and tokens_revoked
+    if let Some(team_id) = payload.team_id {
+        if payload.event_type == "event_callback" {
+            if let Some(event) = payload.event {
+                if event.event_type == "app_uninstalled" || event.event_type == "tokens_revoked" {
+                    state.backend.delete_workspace_install(&team_id).await?;
+                    debug!(team_id = %team_id, event = %event.event_type, "workspace uninstalled");
+                }
+            }
+        }
+    }
+
+    Ok((StatusCode::OK, "ok").into_response())
+}
+
+/// Endpoint for the web app to verify and consume a context token
+#[derive(Deserialize)]
+pub struct VerifyTokenRequest {
+    pub token: String,
+}
+
+#[derive(Serialize)]
+pub struct VerifyTokenResponse {
+    pub valid: bool,
+    pub workspace_id: Option<String>,
+    pub user_id: Option<String>,
+    pub target: Option<String>,
+}
+
+pub async fn verify_token<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+    Json(payload): Json<VerifyTokenRequest>,
+) -> Result<Json<VerifyTokenResponse>> {
+    match verify_context_token(&state.config, &payload.token) {
+        Ok(context) => {
+            // Check if token was already used (single-use)
+            if !state
+                .backend
+                .mark_context_token_used(&context.nonce)
+                .await?
+            {
+                return Ok(Json(VerifyTokenResponse {
+                    valid: false,
+                    workspace_id: None,
+                    user_id: None,
+                    target: None,
+                }));
+            }
+
+            Ok(Json(VerifyTokenResponse {
+                valid: true,
+                workspace_id: Some(context.workspace_id),
+                user_id: Some(context.user_id),
+                target: context.target,
+            }))
+        }
+        Err(_) => Ok(Json(VerifyTokenResponse {
+            valid: false,
+            workspace_id: None,
+            user_id: None,
+            target: None,
+        })),
+    }
+}

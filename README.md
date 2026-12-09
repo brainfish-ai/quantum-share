@@ -168,6 +168,20 @@ It uses https://share.brainfish.ai unless you point it at another server with `-
 `QSHARE_SERVER` (for local development, `http://localhost:3000`). Links and key files work in both the CLI and the
 browser.
 
+## Slack
+
+Install Quantum Share in your Slack workspace to share secrets without leaving Slack. Encryption still
+happens in your browser — the server and Slack never see plaintext or keys.
+
+```
+/qshare              # Share a secret
+/qshare @user        # Share with someone specific
+/qshare request @user   # Request a secret with post-quantum encryption
+```
+
+Links open once and are posted to Slack after you encrypt in the web app. See [docs/slack.md](docs/slack.md) for
+how it works, what Slack can see, and how to self-host the app.
+
 ## MCP server
 
 `qshare mcp` is a local [MCP](https://modelcontextprotocol.io) server, so AI agents can share and open

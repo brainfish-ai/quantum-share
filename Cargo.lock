@@ -1705,6 +1705,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tower-service",
+ "tracing",
+ "urlencoding",
  "wasm-bindgen",
  "worker",
 ]
