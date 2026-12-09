@@ -13,7 +13,7 @@ use axum::http::{header, HeaderName, HeaderValue, Response, StatusCode};
 use backend::{EnvSettings, WorkerBackend};
 use quantum_share_server::{router, Config};
 use tower_service::Service;
-use worker::{event, Context, Env, HttpRequest};
+use worker::{console_warn, event, Context, Env, HttpRequest};
 
 const TURNSTILE_ORIGIN: &str = "https://challenges.cloudflare.com";
 
@@ -93,6 +93,12 @@ async fn fetch(
     config
         .client_ip_header
         .get_or_insert(HeaderName::from_static("cf-connecting-ip"));
+
+    if path == "/api/config" {
+        for warning in &config.warnings {
+            console_warn!("{warning}");
+        }
+    }
 
     if is_api(&path) {
         let mut app = router(WorkerBackend::new(env), config.clone());

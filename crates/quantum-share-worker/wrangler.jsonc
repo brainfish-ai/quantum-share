@@ -58,10 +58,10 @@
         { "name": "CREATE_LIMITER", "namespace_id": "4111", "simple": { "limit": 30, "period": 60 } },
         { "name": "EMAIL_LIMITER", "namespace_id": "4112", "simple": { "limit": 5, "period": 60 } }
       ],
-      // The deploy workflow sets PUBLIC_URL to the workers.dev URL with --var. Email links
-      // need it, so email stays off while it's empty.
+      // Email links are built from PUBLIC_URL, never the Host header. The STAGING_PUBLIC_URL
+      // repository variable overrides it in the deploy workflow.
       "vars": {
-        "PUBLIC_URL": "",
+        "PUBLIC_URL": "https://quantum-share-staging.brainfish-pty-ltd.workers.dev",
         "EMAIL_FROM": "Quantum Share <noreply@share.brainfish.ai>"
       }
     },

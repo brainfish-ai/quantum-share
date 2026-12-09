@@ -265,6 +265,8 @@ fn config_needs_public_url_for_email() {
     }
     let c = Config::from_settings("t", &S(HashMap::from([("RESEND_API_KEY", "k")])));
     assert!(c.email.is_none());
+    assert_eq!(c.warnings.len(), 1);
+    assert!(c.warnings[0].contains("PUBLIC_URL"));
     let c = Config::from_settings(
         "t",
         &S(HashMap::from([
@@ -273,12 +275,17 @@ fn config_needs_public_url_for_email() {
         ])),
     );
     assert_eq!(c.public_url.as_deref(), Some("https://x.example"));
+    assert!(c.warnings.is_empty());
     assert_eq!(
         c.email.unwrap().from,
         "Quantum Share <noreply@share.brainfish.ai>"
     );
     let c = Config::from_settings("t", &S(HashMap::from([("TURNSTILE_SITE_KEY", "s")])));
     assert!(c.turnstile.is_none());
+    assert!(c.warnings[0].contains("TURNSTILE"));
+    assert!(Config::from_settings("t", &S(HashMap::new()))
+        .warnings
+        .is_empty());
 }
 
 #[tokio::test]
