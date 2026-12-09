@@ -1,233 +1,211 @@
-//! Post-Quantum Cryptography mode
+//! Request mode: replies encrypted to a requester's X-Wing public key.
+//!
+//! X-Wing (draft-connolly-cfrg-xwing-kem-06) combines ML-KEM-768 (FIPS 203) and X25519
+//! (RFC 7748) as `SHA3-256(ss_M || ss_X || ct_X || pk_X || label)`, so a reply stays private
+//! while either component holds. The 32-byte shared secret then goes through the same HKDF and
+//! XChaCha20-Poly1305 construction as link mode, with the request id as associated data.
 
 use crate::{
-    types::{EncryptionMode, PqcEncrypted},
+    aad::{reply_aad, ReplyContext},
+    classic::{aead_open, aead_seal},
+    kdf::{aead_key, collect_token},
+    legacy::{self, LegacyRequestKey},
+    types::{PqcEncrypted, FORMAT_V1, FORMAT_V2},
     utils::*,
     Error, Result,
 };
-use chacha20poly1305::{
-    aead::{Aead, KeyInit},
-    XChaCha20Poly1305, XNonce,
-};
 use hybrid_array::Array;
-use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
-use zeroize::{Zeroize, Zeroizing};
+use x_wing::{
+    Decapsulator, DecapsulationKeyRejectNonContrib, EncapsulationKey, KeyExport, TryDecapsulate,
+    TryKeyInit, CIPHERTEXT_SIZE, DECAPSULATION_KEY_SIZE, ENCAPSULATION_KEY_SIZE,
+    ENCAPSULATION_RANDOMNESS_SIZE,
+};
+use zeroize::Zeroizing;
+
+pub const XWING_ALGORITHM: &str = "x-wing-xchacha20-poly1305";
+pub const LEGACY_PQC_ALGORITHM: &str = "hybrid-x25519-mlkem768";
+pub const PUBLIC_KEY_SIZE: usize = ENCAPSULATION_KEY_SIZE;
+pub const SEED_SIZE: usize = DECAPSULATION_KEY_SIZE;
 
 const NONCE_SIZE: usize = 24;
 const ML_KEM_PK_SIZE: usize = 1184;
-const ML_KEM_CT_SIZE: usize = 1088;
-const ML_KEM_SEED_SIZE: usize = 64;
 
-#[derive(Clone)]
-pub struct HybridPublicKey {
-    pub x25519: X25519PublicKey,
-    pub ml_kem: Vec<u8>,
+/// A request's private key: the 32-byte X-Wing seed everything else expands from.
+pub struct RequestKey {
+    seed: Zeroizing<[u8; SEED_SIZE]>,
 }
 
-pub struct HybridSecretKey {
-    pub x25519: StaticSecret,
-    pub ml_kem_seed: [u8; ML_KEM_SEED_SIZE],
-}
-
-impl HybridPublicKey {
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(self.x25519.as_bytes());
-        bytes.extend_from_slice(&self.ml_kem);
-        bytes
+impl RequestKey {
+    pub fn generate() -> Result<Self> {
+        Ok(Self {
+            seed: random_array::<SEED_SIZE>()?,
+        })
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != 32 + ML_KEM_PK_SIZE {
-            return Err(Error::InvalidKeySize {
-                expected: 32 + ML_KEM_PK_SIZE,
-                got: bytes.len(),
-            });
-        }
+    pub fn from_seed(seed: &[u8]) -> Result<Self> {
+        let seed: [u8; SEED_SIZE] = seed.try_into().map_err(|_| Error::InvalidKeySize {
+            expected: SEED_SIZE,
+            got: seed.len(),
+        })?;
+        Ok(Self {
+            seed: Zeroizing::new(seed),
+        })
+    }
 
-        let x25519 = X25519PublicKey::from(<[u8; 32]>::try_from(&bytes[..32]).unwrap());
-        let ml_kem = bytes[32..].to_vec();
+    pub fn from_base64(seed: &str) -> Result<Self> {
+        Ok(Self {
+            seed: base64_to_array::<SEED_SIZE>(seed)?,
+        })
+    }
 
-        Ok(Self { x25519, ml_kem })
+    pub fn seed(&self) -> &[u8; SEED_SIZE] {
+        &self.seed
+    }
+
+    fn decapsulation_key(&self) -> DecapsulationKeyRejectNonContrib {
+        DecapsulationKeyRejectNonContrib::from(*self.seed)
+    }
+
+    /// The X-Wing encapsulation key: ML-KEM-768 (1184 bytes) then X25519 (32 bytes).
+    pub fn public_key(&self) -> Vec<u8> {
+        self.decapsulation_key()
+            .encapsulation_key()
+            .to_bytes()
+            .to_vec()
+    }
+
+    /// The token this requester collects replies with.
+    pub fn collect_token(&self) -> String {
+        collect_token(&self.seed)
     }
 }
 
-impl Zeroize for HybridSecretKey {
-    fn zeroize(&mut self) {
-        // StaticSecret zeroizes itself on drop, so replacing it wipes the old value.
-        self.x25519 = StaticSecret::from([0u8; 32]);
-        self.ml_kem_seed.zeroize();
+/// Parse and check a request public key: right size, a valid ML-KEM-768 encapsulation key
+/// (FIPS 203 §7.2 modulus check) and an X25519 point that gives a contributory shared secret.
+pub fn validate_request_public_key(public_key: &[u8]) -> Result<EncapsulationKey> {
+    if public_key.len() != PUBLIC_KEY_SIZE {
+        return Err(Error::InvalidKeySize {
+            expected: PUBLIC_KEY_SIZE,
+            got: public_key.len(),
+        });
     }
+    let ek = EncapsulationKey::new_from_slice(public_key).map_err(|_| Error::InvalidPublicKey)?;
+
+    // A low-order X25519 point makes every Diffie-Hellman output zero, whatever our scalar.
+    let pk_x: [u8; 32] = public_key[ML_KEM_PK_SIZE..].try_into().unwrap();
+    let probe = StaticSecret::from(*random_array::<32>()?);
+    if !probe
+        .diffie_hellman(&X25519PublicKey::from(pk_x))
+        .was_contributory()
+    {
+        return Err(Error::NonContributory);
+    }
+    Ok(ek)
 }
 
-pub fn generate_hybrid_keypair() -> Result<(HybridPublicKey, HybridSecretKey)> {
-    // Generate X25519 keypair from random bytes
-    let mut x25519_bytes = [0u8; 32];
-    getrandom::getrandom(&mut x25519_bytes)
-        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
-    let x25519_secret = StaticSecret::from(x25519_bytes);
-    let x25519_public = X25519PublicKey::from(&x25519_secret);
-
-    // Generate ML-KEM-768 keypair from random seed
-    let ml_kem_seed: [u8; ML_KEM_SEED_SIZE] =
-        generate_random_bytes(ML_KEM_SEED_SIZE)?.try_into().unwrap();
-    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(ml_kem_seed.into());
-    let ek = dk.encapsulation_key();
-    let ek_bytes = ek.to_bytes();
-
-    Ok((
-        HybridPublicKey {
-            x25519: x25519_public,
-            ml_kem: ek_bytes.to_vec(),
-        },
-        HybridSecretKey {
-            x25519: x25519_secret,
-            ml_kem_seed,
-        },
-    ))
-}
-
-pub fn encrypt_pqc(
+/// Encrypt a reply to a request's public key.
+pub fn encrypt_reply(
     data: &[u8],
-    recipient_public_key: &HybridPublicKey,
+    public_key: &[u8],
+    ctx: &ReplyContext,
     passphrase: Option<&str>,
 ) -> Result<PqcEncrypted> {
-    // Generate ephemeral X25519 keypair from random bytes
-    let mut ephemeral_bytes = [0u8; 32];
-    getrandom::getrandom(&mut ephemeral_bytes)
-        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
-    let ephemeral_secret = StaticSecret::from(ephemeral_bytes);
-    let ephemeral_public = X25519PublicKey::from(&ephemeral_secret);
-    let x25519_shared = ephemeral_secret.diffie_hellman(&recipient_public_key.x25519);
+    let eseed = random_array::<ENCAPSULATION_RANDOMNESS_SIZE>()?;
+    let nonce = random_array::<NONCE_SIZE>()?;
+    let salt = random_array::<SALT_SIZE>()?;
+    encrypt_reply_deterministic(data, public_key, ctx, &eseed, &nonce, &salt, passphrase)
+}
 
-    // ML-KEM-768 encapsulation using deterministic API
-    let ek_bytes: &[u8; ML_KEM_PK_SIZE] = recipient_public_key
-        .ml_kem
-        .as_slice()
-        .try_into()
-        .map_err(|_| Error::InvalidKeySize {
-            expected: ML_KEM_PK_SIZE,
-            got: recipient_public_key.ml_kem.len(),
-        })?;
+/// Encrypt with caller-chosen randomness. Only for known-answer tests.
+#[doc(hidden)]
+pub fn encrypt_reply_deterministic(
+    data: &[u8],
+    public_key: &[u8],
+    ctx: &ReplyContext,
+    eseed: &[u8; ENCAPSULATION_RANDOMNESS_SIZE],
+    nonce: &[u8; NONCE_SIZE],
+    salt: &[u8; SALT_SIZE],
+    passphrase: Option<&str>,
+) -> Result<PqcEncrypted> {
+    let ek = validate_request_public_key(public_key)?;
+    let (ct, ss) = ek.encapsulate_deterministic(&Array::from(*eseed));
+    let ss = Zeroizing::new(<[u8; 32]>::from(ss));
 
-    // Create EncapsulationKey by converting to Array and using new
-    let ek_array: Array<u8, _> = (*ek_bytes).into();
-    let ek = ml_kem::EncapsulationKey::<MlKem768>::new(&ek_array).map_err(|_| {
-        Error::InvalidKeySize {
-            expected: ML_KEM_PK_SIZE,
-            got: ek_bytes.len(),
-        }
-    })?;
-
-    // Generate random bytes for deterministic encapsulation
-    let mut encap_rand = [0u8; 32];
-    getrandom::getrandom(&mut encap_rand)
-        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
-    let encap_rand_array: Array<u8, _> = encap_rand.into();
-    let (ct, ss) = ek.encapsulate_deterministic(&encap_rand_array);
-
-    let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
-
-    let (final_key, salt) = if let Some(pass) = passphrase {
-        let salt = generate_random_bytes(16)?;
-        let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
-        (
-            xor_keys(&encryption_key, &passphrase_key),
-            Some(bytes_to_base64(&salt)),
-        )
-    } else {
-        (encryption_key, None)
-    };
-
-    let nonce_bytes = generate_random_bytes(NONCE_SIZE)?;
-    let nonce = XNonce::from_slice(&nonce_bytes);
-    let cipher = XChaCha20Poly1305::new(&final_key.into());
-    let ciphertext = cipher
-        .encrypt(nonce, data)
-        .map_err(|e| Error::Encryption(e.to_string()))?;
+    let passphrase_key = passphrase
+        .map(|p| derive_key_from_passphrase(p, salt))
+        .transpose()?;
+    let key = aead_key(&ss, passphrase_key.as_deref());
+    let aad = reply_aad(ctx, passphrase.is_some())?;
+    let ciphertext = aead_seal(&key, nonce, data, &aad)?;
 
     Ok(PqcEncrypted {
-        mode: EncryptionMode::Pqc,
+        v: FORMAT_V2,
         ciphertext: bytes_to_base64(&ciphertext),
-        nonce: bytes_to_base64(&nonce_bytes),
-        ml_kem_ciphertext: bytes_to_base64(ct.as_ref()),
-        ephemeral_x25519_public: bytes_to_base64(ephemeral_public.as_bytes()),
-        algorithm: "hybrid-x25519-mlkem768".to_string(),
-        salt,
+        nonce: bytes_to_base64(nonce),
+        kem_ciphertext: Some(bytes_to_base64(ct.as_slice())),
+        ml_kem_ciphertext: None,
+        ephemeral_x25519_public: None,
+        algorithm: XWING_ALGORITHM.to_string(),
+        salt: passphrase.map(|_| bytes_to_base64(salt)),
     })
 }
 
-pub fn decrypt_pqc(
+/// The key a reply is decrypted with: an X-Wing seed, or a v1 key file's two private keys.
+pub enum ReplyKey<'a> {
+    XWing(&'a RequestKey),
+    Legacy(&'a LegacyRequestKey),
+}
+
+/// Decrypt a reply. v1 replies need a v1 key; `ctx` only applies to v2.
+pub fn decrypt_reply(
     encrypted: &PqcEncrypted,
-    secret_key: &HybridSecretKey,
+    key: ReplyKey,
+    ctx: &ReplyContext,
     passphrase: Option<&str>,
 ) -> Result<Zeroizing<Vec<u8>>> {
-    let ephemeral_public_bytes = base64_to_bytes(&encrypted.ephemeral_x25519_public)?;
-    let ephemeral_public = X25519PublicKey::from(
-        <[u8; 32]>::try_from(ephemeral_public_bytes.as_slice()).map_err(|_| {
-            Error::InvalidKeySize {
-                expected: 32,
-                got: ephemeral_public_bytes.len(),
-            }
-        })?,
-    );
-
-    let x25519_shared = secret_key.x25519.diffie_hellman(&ephemeral_public);
-
-    let ml_kem_ciphertext_bytes = base64_to_bytes(&encrypted.ml_kem_ciphertext)?;
-    let ct_bytes: &[u8; ML_KEM_CT_SIZE] = ml_kem_ciphertext_bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| Error::InvalidCiphertext)?;
-
-    let ct_array: Array<u8, _> = (*ct_bytes).into();
-    let ct = ml_kem::Ciphertext::<MlKem768>::from(ct_array);
-    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(secret_key.ml_kem_seed.into());
-    let ss = dk.decapsulate(&ct);
-
-    let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
-
-    let final_key = if let Some(pass) = passphrase {
-        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption(
-            "Missing salt for passphrase-protected data".into(),
-        ))?;
-        let salt_bytes = base64_to_bytes(salt)?;
-        let passphrase_key = derive_key_from_passphrase(pass, &salt_bytes)?;
-        xor_keys(&encryption_key, &passphrase_key)
-    } else {
-        encryption_key
-    };
-
-    let ciphertext = base64_to_bytes(&encrypted.ciphertext)?;
-    let nonce_bytes = base64_to_bytes(&encrypted.nonce)?;
-
-    if nonce_bytes.len() != NONCE_SIZE {
-        return Err(Error::InvalidNonce);
+    match (encrypted.v, key) {
+        (FORMAT_V1, ReplyKey::Legacy(k)) => legacy::decrypt_reply_v1(encrypted, k, passphrase),
+        (FORMAT_V2, ReplyKey::XWing(k)) => decrypt_reply_v2(encrypted, k, ctx, passphrase),
+        (FORMAT_V1 | FORMAT_V2, _) => Err(Error::KeyMismatch),
+        (v, _) => Err(Error::UnsupportedVersion(v)),
     }
-
-    let nonce = XNonce::from_slice(&nonce_bytes);
-    let cipher = XChaCha20Poly1305::new(&final_key.into());
-    let plaintext = cipher
-        .decrypt(nonce, ciphertext.as_ref())
-        .map_err(|e| Error::Decryption(e.to_string()))?;
-
-    Ok(Zeroizing::new(plaintext))
 }
 
-pub fn encrypt_string_pqc(
-    text: &str,
-    recipient_public_key: &HybridPublicKey,
-    passphrase: Option<&str>,
-) -> Result<PqcEncrypted> {
-    encrypt_pqc(text.as_bytes(), recipient_public_key, passphrase)
-}
-
-pub fn decrypt_string_pqc(
+fn decrypt_reply_v2(
     encrypted: &PqcEncrypted,
-    secret_key: &HybridSecretKey,
+    key: &RequestKey,
+    ctx: &ReplyContext,
     passphrase: Option<&str>,
-) -> Result<String> {
-    let decrypted = decrypt_pqc(encrypted, secret_key, passphrase)?;
-    String::from_utf8(decrypted.to_vec()).map_err(|_| Error::Decryption("Invalid UTF-8".into()))
+) -> Result<Zeroizing<Vec<u8>>> {
+    if encrypted.algorithm != XWING_ALGORITHM {
+        return Err(Error::InvalidCiphertext);
+    }
+    let ct_bytes = base64_to_bytes(
+        encrypted
+            .kem_ciphertext
+            .as_deref()
+            .ok_or(Error::InvalidCiphertext)?,
+    )?;
+    if ct_bytes.len() != CIPHERTEXT_SIZE {
+        return Err(Error::InvalidCiphertext);
+    }
+    let ct = x_wing::Ciphertext::try_from(ct_bytes.as_slice())
+        .map_err(|_| Error::InvalidCiphertext)?;
+    let ss = key
+        .decapsulation_key()
+        .try_decapsulate(&ct)
+        .map_err(|_| Error::NonContributory)?;
+    let ss = Zeroizing::new(<[u8; 32]>::from(ss));
+
+    let passphrase_key = match &encrypted.salt {
+        None => None,
+        Some(salt) => {
+            let pass = passphrase.ok_or(Error::PassphraseRequired)?;
+            Some(derive_key_from_passphrase(pass, &base64_to_bytes(salt)?)?)
+        }
+    };
+    let key = aead_key(&ss, passphrase_key.as_deref());
+    let aad = reply_aad(ctx, encrypted.salt.is_some())?;
+    aead_open(&key, &encrypted.nonce, &encrypted.ciphertext, &aad)
 }

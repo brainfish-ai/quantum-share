@@ -30,4 +30,25 @@ pub enum Error {
 
     #[error("Passphrase derivation error")]
     PassphraseDerivation,
+
+    #[error("This secret needs a passphrase")]
+    PassphraseRequired,
+
+    #[error("Unsupported format version {0}")]
+    UnsupportedVersion(u8),
+
+    #[error("Invalid public key")]
+    InvalidPublicKey,
+
+    #[error("Key exchange produced an all-zero shared secret")]
+    NonContributory,
+
+    #[error("Invalid fingerprint")]
+    InvalidFingerprint,
+
+    #[error("Invalid identifier")]
+    InvalidId,
+
+    #[error("This key file does not match the reply's format")]
+    KeyMismatch,
 }
