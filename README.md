@@ -24,10 +24,6 @@
   <a href="https://github.com/brainfish-ai/quantum-share/releases/latest"><img src="https://img.shields.io/static/v1?label=release&message=v1.0.0&color=4d7c0f" alt="Latest release"></a> <!-- x-release-please-version -->
 </p>
 
-<p align="center">
-  <a href="https://share.brainfish.ai"><img src="web/public/og-image.png" alt="Quantum Share: send a secret that opens once, with quantum-safe encryption in your browser" width="720"></a>
-</p>
-
 Send a password, API key or file as a link that opens once. Your browser encrypts it before upload, the
 key stays in the part of the link after `#`, and the server deletes the ciphertext after it's read or
 when it expires.
