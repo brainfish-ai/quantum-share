@@ -21,3 +21,13 @@ web/dist/
 # WASM build artifacts
 pkg/
 crates/*/pkg/
+web/pkg/
+web/src/wasm/
+
+# Playwright output
+web/test-results/
+web/playwright-report/
+web/blob-report/
+
+# Local redis snapshot
+dump.rdb

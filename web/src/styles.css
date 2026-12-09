@@ -1,0 +1,124 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource/fraunces/latin-700.css';
+
+/*
+ * Brand tokens. Source: Brainfish design system (@brainfish-ai/components tokens.css and
+ * tailwind.preset.js, the same --bfc-* variables served by brainfish.ai). Only these
+ * colours exist in this app; Tailwind's default palette is switched off.
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-mono-100: #fafafa;
+  --color-mono-200: #f5f5f5;
+  --color-mono-300: #e5e5e5;
+  --color-mono-400: #d4d4d4;
+  --color-mono-500: #a3a3a3;
+  --color-mono-600: #737373;
+  --color-mono-700: #525252;
+  --color-mono-800: #404040;
+  --color-mono-900: #262626;
+  --color-mono-1000: #171717;
+
+  --color-lime-100: #e9fec8;
+  --color-lime-200: #d6f589;
+  --color-lime-400: #a3e635;
+  --color-lime-900: #3f5304;
+
+  --color-page: var(--color-mono-100);
+  --color-surface: var(--color-white);
+  --color-muted: var(--color-mono-200);
+  --color-ink: var(--color-mono-1000);
+  --color-ink-subtle: var(--color-mono-700);
+  --color-ink-subtlest: var(--color-mono-600);
+  --color-line: var(--color-mono-300);
+  --color-line-strong: var(--color-mono-1000);
+  --color-primary: var(--color-lime-400);
+  --color-primary-ink: var(--color-mono-900);
+
+  /* Brand link and success text use green-700; green-800 is used so text passes 4.5:1. */
+  --color-link: #216e4e;
+  --color-success-bg: #dcfff1;
+  --color-success-ink: #216e4e;
+  --color-success-line: #7ee2b8;
+  --color-danger-bg: #ffeceb;
+  --color-danger-ink: #ae2e24;
+  --color-danger-line: #fd9891;
+  --color-warning-bg: #fef7c8;
+  --color-warning-ink: #7f5f01;
+  --color-warning-line: #fed153;
+
+  --font-sans: 'Geist Variable', 'Geist', system-ui, sans-serif;
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+
+  --shadow-brand: 2px 2px 0 0 #0a0a0d;
+  --shadow-brand-active: inset 2px 2px 0 0 #262626;
+  --shadow-card: 2px 4px 12px 0 rgb(0 0 0 / 0.08);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-page font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-lime-200);
+    color: var(--color-ink);
+  }
+}
+
+@utility link {
+  @apply font-medium text-link underline decoration-2 underline-offset-2 transition-colors duration-150 hover:text-ink;
+}
+
+/* Brand button: lime fill, ink border, hard offset shadow that presses in on click. */
+@utility btn {
+  @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-[background-color,box-shadow,color] duration-150 select-none disabled:cursor-not-allowed;
+}
+@utility btn-primary {
+  @apply btn border-line-strong bg-primary text-primary-ink shadow-brand hover:shadow-none active:shadow-brand-active disabled:border-mono-500 disabled:bg-mono-300 disabled:text-ink-subtle disabled:shadow-none;
+}
+@utility btn-secondary {
+  @apply btn border-line-strong bg-surface text-ink hover:bg-muted active:bg-mono-300 disabled:text-ink-subtlest;
+}
+@utility btn-ghost {
+  @apply btn border-transparent text-ink hover:bg-muted active:bg-mono-300;
+}
+
+@utility field {
+  @apply block w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-base text-ink placeholder:text-ink-subtlest aria-invalid:border-danger-ink;
+}
+@utility label {
+  @apply mb-1.5 block text-sm font-medium text-ink;
+}
+@utility hint {
+  @apply mt-1.5 text-sm text-ink-subtle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,435 @@
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link, useLoaderData, useRevalidator, type LoaderFunctionArgs } from 'react-router';
+import { Clock, Download, Fingerprint, Trash2, Upload } from 'lucide-react';
+import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
+import { crypto } from '../lib/crypto';
+import { decodeText, unpackFile } from '../lib/envelope';
+import { formatTime, groupFingerprint, requestLink } from '../lib/format';
+import {
+  addRequest,
+  isKeyFile,
+  keyFileJson,
+  loadRequests,
+  removeRequest,
+  updateRequest,
+  type StoredRequest,
+} from '../lib/requests';
+import { Alert, Card, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner } from '../components/ui';
+import { Revealed, type Opened } from './Open';
+
+type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown';
+type Row = StoredRequest & { state: State; fingerprint: string };
+
+async function stateOf(r: StoredRequest): Promise<State> {
+  if (r.reply) return 'ready';
+  if (r.collected) return 'collected';
+  if (r.expires_at * 1000 < Date.now()) return 'gone';
+  try {
+    return (await api.requestStatus(r.id)).fulfilled ? 'ready' : 'waiting';
+  } catch (err) {
+    return err instanceof ApiError && err.notFound ? 'gone' : 'unknown';
+  }
+}
+
+export async function requestsLoader(): Promise<Row[]> {
+  const list = loadRequests();
+  return Promise.all(
+    list.map(async (r) => ({ ...r, state: await stateOf(r), fingerprint: await crypto.fingerprint(r.public_key) })),
+  );
+}
+
+function downloadKeyFile(r: StoredRequest) {
+  const blob = new Blob([keyFileJson(r)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `qshare-request-${r.id.slice(0, 8)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+export default function RequestPage() {
+  const rows = useLoaderData() as Row[];
+  const revalidator = useRevalidator();
+  const [created, setCreated] = useState<Row | null>(null);
+
+  useEffect(() => {
+    if (!rows.some((r) => r.state === 'waiting')) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') revalidator.revalidate();
+    }, 10_000);
+    return () => window.clearInterval(t);
+  }, [rows, revalidator]);
+
+  return (
+    <div className="space-y-8">
+      {created ? (
+        <CreatedRequest row={created} onDone={() => setCreated(null)} />
+      ) : (
+        <CreateRequest
+          onCreated={async (r) => {
+            setCreated({ ...r, state: 'waiting', fingerprint: await crypto.fingerprint(r.public_key) });
+            revalidator.revalidate();
+          }}
+        />
+      )}
+      <RequestList rows={rows} onChange={() => revalidator.revalidate()} />
+    </div>
+  );
+}
+
+function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void }) {
+  const [expiration, setExpiration] = useState<Expiration>(86400);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const kp = await crypto.generateKeypair();
+      const res = await api.createRequest({ public_key: kp.publicKey, expiration });
+      const stored: StoredRequest = {
+        server: window.location.origin,
+        id: res.id,
+        token: res.token,
+        public_key: kp.publicKey,
+        ml_kem_seed: kp.secretKey,
+        x25519_secret: kp.x25519Secret,
+        expires_at: res.expires_at,
+        created_at: Math.floor(Date.now() / 1000),
+      };
+      addRequest(stored);
+      onCreated(stored);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <Heading>Request a secret</Heading>
+      <p className="mt-2 text-ink-subtle">
+        Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
+        a key that only this browser holds, so nobody else can read the reply, including us.
+      </p>
+      <form onSubmit={submit} className="mt-6 space-y-6">
+        <ExpiryPicker value={expiration} onChange={setExpiration} legend="Link works for" />
+        <details className="group rounded-md border border-line p-4 text-sm">
+          <summary className="cursor-pointer font-medium marker:text-ink-subtle">How is this different from sending a link?</summary>
+          <div className="mt-3 space-y-2 text-ink-subtle">
+            <p>
+              A normal secret link carries its own key. Request mode keeps the key on your side: this browser creates a
+              key pair, and the link only carries the public half.
+            </p>
+            <p>
+              The encryption is post-quantum. It combines ML-KEM-768 (the NIST standard FIPS 203) with X25519, so
+              the reply stays private as long as either one holds, including against someone who records it now and
+              tries to decrypt it with a quantum computer later.
+            </p>
+          </div>
+        </details>
+        {error && <Alert tone="danger" title="Couldn't create the request">{error}</Alert>}
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+          {busy ? <Spinner label="Creating keys" /> : 'Create request link'}
+        </button>
+      </form>
+    </Card>
+  );
+}
+
+function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
+  return (
+    <Card>
+      <Heading focus>Your request link is ready</Heading>
+      <p className="mt-2 text-ink-subtle">Send it to the person who has the secret. It accepts one reply.</p>
+      <div className="mt-6 space-y-6">
+        <Facts
+          items={[
+            { icon: <Clock aria-hidden className="size-4" />, text: `Works until ${formatTime(row.expires_at)}` },
+            {
+              icon: <Fingerprint aria-hidden className="size-4" />,
+              text: `Fingerprint ${groupFingerprint(row.fingerprint)}`,
+            },
+          ]}
+        />
+        <CopyField
+          label="Request link"
+          value={requestLink(row.id, row.fingerprint)}
+          primary
+          testId="request-link"
+          hint="They'll see the same fingerprint. If theirs is different, the link was changed on the way."
+        />
+        <Alert tone="warning" title="The key that reads the reply is only in this browser">
+          If you clear site data or switch browsers, you won't be able to read it.{' '}
+          <button type="button" className="link cursor-pointer" onClick={() => downloadKeyFile(row)}>
+            Download the key file
+          </button>{' '}
+          to keep a copy. It also works with <code className="font-mono">qshare collect</code>.
+        </Alert>
+        <div className="border-t border-line pt-6">
+          <button type="button" className="btn-secondary" onClick={onDone}>
+            Create another request
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+const stateLabel: Record<State, { text: string; className: string }> = {
+  waiting: { text: 'Waiting for reply', className: 'bg-muted text-ink-subtle' },
+  ready: { text: 'Reply ready', className: 'bg-primary text-primary-ink' },
+  gone: { text: 'Expired', className: 'bg-muted text-ink-subtle' },
+  collected: { text: 'Read', className: 'bg-success-bg text-success-ink' },
+  unknown: { text: "Couldn't check", className: 'bg-warning-bg text-warning-ink' },
+};
+
+function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState<string>();
+
+  async function importKeyFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!isKeyFile(parsed)) throw new Error();
+      addRequest({ ...parsed, created_at: Math.floor(Date.now() / 1000) });
+      setImportError(undefined);
+      onChange();
+    } catch {
+      setImportError(`${file.name} isn't a Quantum Share key file.`);
+    }
+  }
+
+  return (
+    <section aria-labelledby="requests-heading" className="mx-auto max-w-2xl">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 id="requests-heading" className="text-lg font-semibold">
+          Requests in this browser
+        </h2>
+        <button type="button" className="btn-secondary min-h-8 px-3 py-1" onClick={() => fileInput.current?.click()}>
+          <Upload aria-hidden className="size-4" />
+          Import key file
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          aria-label="Import key file"
+          tabIndex={-1}
+          onChange={importKeyFile}
+        />
+      </div>
+      {importError && (
+        <div className="mb-3">
+          <Alert tone="danger">{importError}</Alert>
+        </div>
+      )}
+      {rows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-mono-500 p-6 text-center text-sm text-ink-subtle">
+          None yet. Requests you create here, or key files you import from <code className="font-mono">qshare request</code>
+          , show up in this list.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+          {rows.map((r) => (
+            <li key={r.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="request-row">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`rounded-sm px-2 py-0.5 text-xs font-medium ${stateLabel[r.state].className}`}>
+                    {stateLabel[r.state].text}
+                  </span>
+                  <span className="font-mono text-sm">{groupFingerprint(r.fingerprint)}</span>
+                </div>
+                <p className="text-sm text-ink-subtle">
+                  Created {formatTime(r.created_at)}
+                  {r.state === 'waiting' && ` · expires ${formatTime(r.expires_at)}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {r.state === 'ready' && (
+                  <Link to={`/requests/${r.id}`} className="btn-primary min-h-8 px-3 py-1">
+                    Read reply
+                  </Link>
+                )}
+                {r.state === 'waiting' && (
+                  <CopyLinkButton link={requestLink(r.id, r.fingerprint)} />
+                )}
+                {(r.state === 'waiting' || r.state === 'ready') && (
+                  <button
+                    type="button"
+                    className="btn-ghost min-h-8 px-2 py-1"
+                    onClick={() => downloadKeyFile(r)}
+                    aria-label="Download key file"
+                    title="Download key file"
+                  >
+                    <Download aria-hidden className="size-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-ghost min-h-8 px-2 py-1"
+                  aria-label="Remove from this browser"
+                  title="Remove from this browser"
+                  onClick={async () => {
+                    if (r.state === 'waiting' || r.state === 'ready') {
+                      if (!window.confirm('Remove this request? The link stops working and any reply is deleted.')) return;
+                      await api.revoke(r.id, r.token).catch(() => undefined);
+                    }
+                    removeRequest(r.id);
+                    onChange();
+                  }}
+                >
+                  <Trash2 aria-hidden className="size-4" />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function CopyLinkButton({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn-secondary min-h-8 px-3 py-1"
+      onClick={async () => {
+        await navigator.clipboard.writeText(link).catch(() => undefined);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }}
+    >
+      <span aria-live="polite">{copied ? 'Copied' : 'Copy link'}</span>
+    </button>
+  );
+}
+
+type DetailData = { stored: StoredRequest; status: Pick<RequestStatus, 'fulfilled' | 'has_passphrase'> | null } | null;
+
+export async function requestDetailLoader({ params }: LoaderFunctionArgs): Promise<DetailData> {
+  const stored = loadRequests().find((r) => r.id === params.id);
+  if (!stored) return null;
+  if (stored.reply) return { stored, status: { fulfilled: true, has_passphrase: stored.reply.has_passphrase } };
+  try {
+    return { stored, status: await api.requestStatus(stored.id) };
+  } catch (err) {
+    if (err instanceof ApiError && err.notFound) return { stored, status: null };
+    throw err;
+  }
+}
+
+export function RequestDetailPage() {
+  const data = useLoaderData() as DetailData;
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [passphrase, setPassphrase] = useState('');
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  if (opened) {
+    return (
+      <Revealed
+        opened={opened}
+        title={opened.kind === 'file' ? 'They sent you a file' : 'They sent you a secret'}
+        notice={
+          <Alert tone="warning" title="Deleted from the server">
+            {opened.kind === 'file' ? 'Save the file now.' : 'Copy it now.'} The reply can't be opened again.
+          </Alert>
+        }
+      />
+    );
+  }
+
+  if (!data || !data.status || !data.status.fulfilled) {
+    return (
+      <Card>
+        <Heading focus>{!data ? 'This request isn\'t in this browser' : !data.status ? 'This request has expired' : 'No reply yet'}</Heading>
+        <p className="mt-2 text-ink-subtle">
+          {!data
+            ? 'Its key is stored in the browser that created it. Import the key file to read the reply here.'
+            : !data.status
+              ? 'Its reply, if there was one, has been deleted from the server.'
+              : "The link hasn't been answered. This page updates when you come back to it."}
+        </p>
+        <Link to="/request" className="btn-secondary mt-6">
+          Back to requests
+        </Link>
+      </Card>
+    );
+  }
+
+  const { stored, status } = data;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (status.has_passphrase && !passphrase) {
+      setError('Enter the passphrase the sender gave you.');
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      let reply = loadRequests().find((r) => r.id === stored.id)?.reply;
+      if (!reply) {
+        reply = await api.collect(stored.id, stored.token);
+        updateRequest(stored.id, { collected: true, reply });
+      }
+      let plain: Uint8Array;
+      try {
+        plain = await crypto.decryptPqc(
+          JSON.stringify(reply.encrypted_data),
+          stored.ml_kem_seed,
+          stored.x25519_secret,
+          status.has_passphrase ? passphrase : undefined,
+        );
+      } catch {
+        setError(
+          status.has_passphrase
+            ? 'That passphrase is wrong. Try again; the encrypted reply is kept in this browser until it opens.'
+            : "This browser's key doesn't open the reply.",
+        );
+        return;
+      }
+      updateRequest(stored.id, { reply: undefined });
+      setOpened(reply.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <Heading>Someone replied to your request</Heading>
+      <p className="mt-2 text-ink-subtle">
+        It's decrypted here with the key in this browser, then deleted from the server.
+      </p>
+      <form onSubmit={submit} noValidate className="mt-6 space-y-6">
+        {status.has_passphrase && (
+          <PasswordInput
+            label="Passphrase"
+            value={passphrase}
+            onChange={setPassphrase}
+            autoComplete="off"
+            error={error}
+            hint="The sender added a passphrase. They should have given it to you separately."
+          />
+        )}
+        {!status.has_passphrase && error && <Alert tone="danger">{error}</Alert>}
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+          {busy ? <Spinner label="Decrypting" /> : 'Decrypt reply'}
+        </button>
+      </form>
+    </Card>
+  );
+}
