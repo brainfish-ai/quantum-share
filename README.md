@@ -40,9 +40,10 @@ crates/
 
 ### Technology Stack
 
-- **Crypto**: RustCrypto crates (`ml-kem 0.3.7`, `x25519-dalek`, `chacha20poly1305`, `hkdf`, `sha3`, `argon2`, `zeroize`)
-- **API**: Axum 0.7 + Tokio + Redis (`fred` client)
-- **WASM**: wasm-bindgen + wasm-pack
+- **Crypto**: RustCrypto crates (`ml-kem 0.3.7`, `x25519-dalek 2.0`, `chacha20poly1305 0.10`, `hkdf 0.12`, `sha3 0.10`, `argon2 0.5`, `zeroize`)
+  - Note: Some crypto deps pinned to 0.10/0.12 for WASM `getrandom` compatibility (0.11+ requires getrandom 0.4 which lacks WASM 'js' feature)
+- **API**: Axum 0.8 + Tokio + Redis (`fred` client)
+- **WASM**: wasm-bindgen + wasm-pack (target-specific getrandom override for WASM)
 - **Frontend**: React + Vite + TypeScript
 - **CLI**: Clap 4.x
 
