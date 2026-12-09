@@ -1,0 +1,38 @@
+FROM node:20-alpine AS base
+WORKDIR /app
+
+# Install dependencies
+FROM base AS deps
+COPY package.json package-lock.json* ./
+COPY packages/crypto/package.json ./packages/crypto/
+COPY api/package.json ./api/
+RUN npm ci
+
+# Build crypto library
+FROM deps AS crypto-builder
+COPY packages/crypto ./packages/crypto
+WORKDIR /app/packages/crypto
+RUN npm run build
+
+# Build API
+FROM deps AS api-builder
+COPY --from=crypto-builder /app/packages/crypto /app/packages/crypto
+COPY api ./api
+WORKDIR /app/api
+RUN npm run build
+
+# Production
+FROM base AS runner
+ENV NODE_ENV=production
+
+COPY package.json ./
+COPY --from=crypto-builder /app/packages/crypto/dist /app/packages/crypto/dist
+COPY --from=crypto-builder /app/packages/crypto/package.json /app/packages/crypto/
+COPY --from=api-builder /app/api/dist /app/api/dist
+COPY --from=api-builder /app/api/package.json /app/api/
+
+WORKDIR /app/api
+RUN npm ci --production
+
+EXPOSE 3001
+CMD ["node", "dist/index.js"]

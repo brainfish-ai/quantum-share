@@ -1,0 +1,16 @@
+node_modules
+dist
+build
+.git
+.github
+.env
+.env.local
+*.log
+.DS_Store
+coverage
+.turbo
+.vercel
+*.tsbuildinfo
+README.md
+CONTRIBUTING.md
+SECURITY.md
