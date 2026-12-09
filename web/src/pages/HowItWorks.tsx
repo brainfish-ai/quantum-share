@@ -104,8 +104,9 @@ export default function HowItWorksPage() {
             <Link to="/request" className="link">
               Request
             </Link>{' '}
-            page, your browser creates a key pair. The link carries the public key's fingerprint; the private key
-            stays in your browser.
+            page, your browser creates a key pair. The link carries a 160-bit fingerprint of the public key, and the
+            sender's browser checks the key against it before encrypting. The private key stays in your browser,
+            sealed with a key the browser won't export, and is deleted once you've read the reply.
           </p>
           <p>
             The sender's browser encrypts their reply to your public key. Only your browser can decrypt it. The link
@@ -116,9 +117,9 @@ export default function HowItWorksPage() {
         <Section title="Why post-quantum">
           <p>
             Public-key encryption in wide use today, such as X25519, could be broken by a large enough quantum
-            computer. Someone could record encrypted data now and decrypt it later. Request mode combines X25519 with
-            ML-KEM-768, the post-quantum key exchange NIST standardised as FIPS 203. The two shared keys are mixed with
-            HKDF-SHA3-256, so the reply stays private as long as either one holds.
+            computer. Someone could record encrypted data now and decrypt it later. Request mode uses X-Wing, which
+            combines X25519 with ML-KEM-768, the post-quantum key exchange NIST standardised as FIPS 203, so the reply
+            stays private as long as either one holds.
           </p>
           <p>
             Ordinary secret links don't need this: they use a random symmetric key, which quantum computers don't
@@ -130,7 +131,11 @@ export default function HowItWorksPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>The ciphertext, which it can't decrypt.</li>
             <li>When it expires, whether it opens once, whether it needs a passphrase, and whether it's a file.</li>
-            <li>For requests, the public key and a token that lets the requester collect the reply.</li>
+            <li>For requests, the public key.</li>
+            <li>
+              Hashes of tokens derived from the link, so it only answers someone who holds the link. An id on its own
+              can't open or delete anything.
+            </li>
             <li>If you ask to be emailed about a reply, your address, until that email is sent.</li>
           </ul>
           <p>

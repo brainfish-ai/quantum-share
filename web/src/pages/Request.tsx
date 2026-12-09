@@ -7,11 +7,13 @@ import { decodeText, unpackFile } from '../lib/envelope';
 import { formatTime, groupFingerprint, isEmail, requestLink } from '../lib/format';
 import {
   addRequest,
-  isKeyFile,
+  finishRequest,
+  fromKeyFile,
   keyFileJson,
   loadRequests,
+  prepareStorage,
   removeRequest,
-  updateRequest,
+  saveReply,
   type StoredRequest,
 } from '../lib/requests';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
@@ -19,22 +21,23 @@ import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
 import { Revealed, type Opened } from './Open';
 
-type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown';
+type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown' | 'lost';
 type Row = StoredRequest & { state: State; fingerprint: string };
 
 async function stateOf(r: StoredRequest): Promise<State> {
+  if (r.lost) return 'lost';
   if (r.reply) return 'ready';
-  if (r.collected) return 'collected';
+  if (r.collected || !r.token) return 'collected';
   if (r.expires_at * 1000 < Date.now()) return 'gone';
   try {
-    return (await api.requestStatus(r.id)).fulfilled ? 'ready' : 'waiting';
+    return (await api.requestStatus(r.id, r.token)).fulfilled ? 'ready' : 'waiting';
   } catch (err) {
     return err instanceof ApiError && err.notFound ? 'gone' : 'unknown';
   }
 }
 
 export async function requestsLoader(): Promise<Row[]> {
-  const list = loadRequests();
+  const list = await loadRequests();
   return Promise.all(
     list.map(async (r) => ({ ...r, state: await stateOf(r), fingerprint: await crypto.fingerprint(r.public_key) })),
   );
@@ -102,24 +105,31 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
     setBusy(true);
     setError(undefined);
     try {
-      const kp = await crypto.generateKeypair();
+      await prepareStorage();
+      const k = await crypto.generateRequestKey();
       const res = await api
         .createRequest(
-          { public_key: kp.publicKey, expiration, ...(notify ? { notify_email: address } : {}) },
+          {
+            v: 2,
+            public_key: k.publicKey,
+            collect_token_hash: k.collectTokenHash,
+            expiration,
+            ...(notify ? { notify_email: address } : {}),
+          },
           await human.headers(),
         )
         .finally(human.reset);
       const stored: StoredRequest = {
+        v: 2,
         server: window.location.origin,
         id: res.id,
-        token: res.token,
-        public_key: kp.publicKey,
-        ml_kem_seed: kp.secretKey,
-        x25519_secret: kp.x25519Secret,
+        public_key: k.publicKey,
+        key: { seed: k.seed },
+        token: k.collectToken,
         expires_at: res.expires_at,
         created_at: Math.floor(Date.now() / 1000),
       };
-      addRequest(stored);
+      await addRequest(stored);
       onCreated(stored);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
@@ -144,9 +154,9 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
               key pair, and the link only carries the public half.
             </p>
             <p>
-              The encryption is post-quantum. It combines ML-KEM-768 (the NIST standard FIPS 203) with X25519, so
-              the reply stays private as long as either one holds, including against someone who records it now and
-              tries to decrypt it with a quantum computer later.
+              The encryption is post-quantum. It uses X-Wing, which combines ML-KEM-768 (the NIST standard FIPS 203)
+              with X25519, so the reply stays private as long as either one holds, including against someone who
+              records it now and tries to decrypt it with a quantum computer later.
             </p>
           </div>
         </details>
@@ -231,6 +241,7 @@ const stateLabel: Record<State, { text: string; className: string }> = {
   gone: { text: 'Expired', className: 'bg-muted text-ink-subtle' },
   collected: { text: 'Read', className: 'bg-success-bg text-success-ink' },
   unknown: { text: "Couldn't check", className: 'bg-warning-bg text-warning-ink' },
+  lost: { text: 'Key unavailable', className: 'bg-warning-bg text-warning-ink' },
 };
 
 function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) {
@@ -242,9 +253,9 @@ function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) 
     e.target.value = '';
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse(await file.text());
-      if (!isKeyFile(parsed)) throw new Error();
-      addRequest({ ...parsed, created_at: Math.floor(Date.now() / 1000) });
+      const imported = await fromKeyFile(JSON.parse(await file.text()));
+      if (!imported) throw new Error();
+      await addRequest(imported);
       setImportError(undefined);
       onChange();
     } catch {
@@ -307,7 +318,7 @@ function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) 
                 {r.state === 'waiting' && (
                   <CopyLinkButton link={requestLink(r.id, r.fingerprint)} />
                 )}
-                {(r.state === 'waiting' || r.state === 'ready') && (
+                {(r.state === 'waiting' || r.state === 'ready') && r.key && (
                   <button
                     type="button"
                     className="btn-ghost min-h-8 px-2 py-1"
@@ -326,9 +337,9 @@ function RequestList({ rows, onChange }: { rows: Row[]; onChange: () => void }) 
                   onClick={async () => {
                     if (r.state === 'waiting' || r.state === 'ready') {
                       if (!window.confirm('Remove this request? The link stops working and any reply is deleted.')) return;
-                      await api.revoke(r.id, r.token).catch(() => undefined);
+                      if (r.token) await api.revoke(r.id, r.token).catch(() => undefined);
                     }
-                    removeRequest(r.id);
+                    await removeRequest(r.id);
                     onChange();
                   }}
                 >
@@ -363,11 +374,11 @@ function CopyLinkButton({ link }: { link: string }) {
 type DetailData = { stored: StoredRequest; status: Pick<RequestStatus, 'fulfilled' | 'has_passphrase'> | null } | null;
 
 export async function requestDetailLoader({ params }: LoaderFunctionArgs): Promise<DetailData> {
-  const stored = loadRequests().find((r) => r.id === params.id);
-  if (!stored) return null;
+  const stored = (await loadRequests()).find((r) => r.id === params.id);
+  if (!stored?.key || !stored.token) return null;
   if (stored.reply) return { stored, status: { fulfilled: true, has_passphrase: stored.reply.has_passphrase } };
   try {
-    return { stored, status: await api.requestStatus(stored.id) };
+    return { stored, status: await api.requestStatus(stored.id, stored.token) };
   } catch (err) {
     if (err instanceof ApiError && err.notFound) return { stored, status: null };
     throw err;
@@ -425,17 +436,18 @@ export function RequestDetailPage() {
     setBusy(true);
     setError(undefined);
     try {
-      let reply = loadRequests().find((r) => r.id === stored.id)?.reply;
+      let reply = (await loadRequests()).find((r) => r.id === stored.id)?.reply;
       if (!reply) {
-        reply = await api.collect(stored.id, stored.token);
-        updateRequest(stored.id, { collected: true, reply });
+        reply = await api.collect(stored.id, stored.token!);
+        await saveReply(stored.id, reply);
       }
       let plain: Uint8Array;
       try {
-        plain = await crypto.decryptPqc(
+        plain = await crypto.decryptReply(
           JSON.stringify(reply.encrypted_data),
-          stored.ml_kem_seed,
-          stored.x25519_secret,
+          stored.key!,
+          stored.id,
+          reply.is_file,
           status.has_passphrase ? passphrase : undefined,
         );
       } catch {
@@ -446,7 +458,7 @@ export function RequestDetailPage() {
         );
         return;
       }
-      updateRequest(stored.id, { reply: undefined });
+      await finishRequest(stored.id);
       setOpened(reply.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');

@@ -1,11 +1,18 @@
 /// <reference lib="webworker" />
 import init, {
-  decryptClassic,
-  decryptPqc,
-  encryptClassic,
-  encryptPqc,
-  generateHybridKeypair,
-  publicKeyFingerprint,
+  decryptReply,
+  decryptSecret,
+  encryptReply,
+  encryptSecret,
+  fingerprint,
+  formatFingerprint,
+  generateId,
+  generateRequestKey,
+  isLegacyFingerprint,
+  normalizeFingerprint,
+  replyToken,
+  requestKeyInfo,
+  retrievalToken,
 } from '../wasm/quantum_share_wasm.js';
 
 import type { WorkerRequest, WorkerResponse } from './crypto';
@@ -19,22 +26,50 @@ function plain<T>(value: unknown): T {
 async function run(req: WorkerRequest): Promise<unknown> {
   await ready;
   switch (req.op) {
-    case 'encryptClassic': {
-      const r = plain<{ encrypted: string; key: string }>(
-        encryptClassic(req.data, null, req.passphrase || null),
-      );
-      return { encrypted: r.encrypted, key: r.key };
+    case 'encryptSecret': {
+      const { id, ttl, oneTime, isFile } = req.ctx;
+      try {
+        return plain(encryptSecret(req.data, id, ttl, oneTime, isFile, req.passphrase || null));
+      } finally {
+        req.data.fill(0);
+      }
     }
-    case 'decryptClassic':
-      return decryptClassic(req.encrypted, req.key, req.passphrase || null);
-    case 'generateKeypair':
-      return plain(generateHybridKeypair());
-    case 'encryptPqc':
-      return encryptPqc(req.data, req.publicKey, req.passphrase || null);
-    case 'decryptPqc':
-      return decryptPqc(req.encrypted, req.mlKemSeed, req.x25519Secret, req.passphrase || null);
+    case 'decryptSecret': {
+      const { id, ttl, oneTime, isFile } = req.ctx;
+      return decryptSecret(req.encrypted, req.key, id, ttl, oneTime, isFile, req.passphrase || null);
+    }
+    case 'retrievalToken':
+      return retrievalToken(req.key);
+    case 'generateId':
+      return generateId();
+    case 'generateRequestKey':
+      return plain(generateRequestKey());
+    case 'requestKeyInfo':
+      return plain(requestKeyInfo(req.seed));
+    case 'encryptReply':
+      try {
+        return encryptReply(req.data, req.publicKey, req.requestId, req.isFile, req.passphrase || null);
+      } finally {
+        req.data.fill(0);
+      }
+    case 'decryptReply':
+      return decryptReply(
+        req.encrypted,
+        JSON.stringify(req.key),
+        req.requestId,
+        req.isFile,
+        req.passphrase || null,
+      );
     case 'fingerprint':
-      return publicKeyFingerprint(req.publicKey);
+      return fingerprint(req.publicKey);
+    case 'formatFingerprint':
+      return formatFingerprint(req.fingerprint);
+    case 'normalizeFingerprint':
+      return normalizeFingerprint(req.input);
+    case 'isLegacyFingerprint':
+      return isLegacyFingerprint(req.input);
+    case 'replyToken':
+      return replyToken(req.fingerprint);
   }
 }
 

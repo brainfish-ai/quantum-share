@@ -1,21 +1,35 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useLoaderData, useLocation, type LoaderFunctionArgs } from 'react-router';
+import { Link, useLoaderData, type LoaderFunctionArgs } from 'react-router';
 import { Check, Clock, Copy, Download, Flame, KeyRound, Repeat } from 'lucide-react';
-import { api, ApiError, type SecretStatus } from '../lib/api';
+import { api, ApiError, type OpenedSecret, type SecretStatus } from '../lib/api';
+import { forgetFragment, takeFragment } from '../lib/fragment';
 import { crypto } from '../lib/crypto';
 import { decodeText, downloadFile, formatBytes, unpackFile, type FilePayload } from '../lib/envelope';
 import { formatTime } from '../lib/format';
 import { IsoScene, type SceneState } from '../components/IsoScene';
 import { Alert, Card, Facts, PageHead, PasswordInput, Spinner, useCopy } from '../components/ui';
 
-type LoaderData = { id: string; status: SecretStatus } | { id: string; gone: true };
+type Unlocked = { key: string; token: string; status: SecretStatus };
+type LoaderData = ({ id: string } & Unlocked) | { id: string; needsKey: true } | { id: string; gone: true };
 
-export async function openLoader({ params }: LoaderFunctionArgs): Promise<LoaderData> {
+class InvalidKey extends Error {}
+
+async function unlock(id: string, key: string): Promise<Unlocked> {
+  const token = await crypto.retrievalToken(key).catch(() => {
+    throw new InvalidKey();
+  });
+  return { key, token, status: await api.secretStatus(id, token) };
+}
+
+/** Nothing reaches the server until the key is known: it asks for a token derived from the key. */
+export async function openLoader({ params, request }: LoaderFunctionArgs): Promise<LoaderData> {
   const id = params.id!;
+  const key = takeFragment(new URL(request.url).pathname);
+  if (!key) return { id, needsKey: true };
   try {
-    return { id, status: await api.secretStatus(id) };
+    return { id, ...(await unlock(id, key)) };
   } catch (err) {
-    if (err instanceof ApiError && err.notFound) return { id, gone: true };
+    if (err instanceof InvalidKey || (err instanceof ApiError && err.notFound)) return { id, gone: true };
     throw err;
   }
 }
@@ -24,6 +38,11 @@ export type Opened = { kind: 'text'; text: string } | { kind: 'file'; file: File
 
 export default function OpenPage() {
   const data = useLoaderData() as LoaderData;
+  return <OpenFlow key={data.id} data={data} />;
+}
+
+function OpenFlow({ data }: { data: LoaderData }) {
+  const [unlocked, setUnlocked] = useState<Unlocked | null>('status' in data ? data : null);
   const [opened, setOpened] = useState<{ value: Opened; status: SecretStatus } | null>(null);
   if (opened)
     return (
@@ -34,48 +53,122 @@ export default function OpenPage() {
       />
     );
   if ('gone' in data) return <Gone />;
-  if (data.status.mode !== 'classic') return <Gone />;
-  return <Reveal key={data.id} id={data.id} status={data.status} onOpened={(value) => setOpened({ value, status: data.status })} />;
+  if (!unlocked) return <AskKey id={data.id} onUnlocked={setUnlocked} />;
+  if (unlocked.status.mode !== 'classic') return <Gone />;
+  return (
+    <Reveal
+      id={data.id}
+      unlocked={unlocked}
+      onOpened={(value) => {
+        forgetFragment(window.location.pathname);
+        setOpened({ value, status: unlocked.status });
+      }}
+    />
+  );
 }
 
-function Reveal({ id, status, onOpened }: { id: string; status: SecretStatus; onOpened: (o: Opened) => void }) {
-  const { hash } = useLocation();
-  const linkKey = decodeURIComponent(hash.replace(/^#/, ''));
-  const [key, setKey] = useState(linkKey);
-  const [passphrase, setPassphrase] = useState('');
-  const [errors, setErrors] = useState<Partial<Record<'key' | 'passphrase' | 'form', string>>>({});
+function AskKey({ id, onUnlocked }: { id: string; onUnlocked: (u: Unlocked) => void }) {
+  const [key, setKey] = useState('');
+  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [gone, setGone] = useState(false);
-  // A one-time secret is deleted when fetched, so keep the ciphertext to retry a wrong key or passphrase.
-  const ciphertext = useRef<string | null>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const next: typeof errors = {};
-    if (!key.trim()) next.key = 'Enter the decryption key you were sent.';
-    if (status.has_passphrase && !passphrase) next.passphrase = 'Enter the passphrase you were given.';
-    setErrors(next);
-    if (Object.keys(next).length) return;
+    const value = key.trim();
+    if (!value) return setError('Enter the decryption key you were sent.');
+    setBusy(true);
+    setError(undefined);
+    try {
+      onUnlocked(await unlock(id, value));
+    } catch (err) {
+      if (err instanceof InvalidKey) setError("That isn't a decryption key. Check you copied all of it.");
+      else if (err instanceof ApiError && err.notFound)
+        setError("Nothing matches this link and key. Check the key, or the secret may have been opened or expired.");
+      else setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
+  return (
+    <Card>
+      <PageHead title="Someone sent you a secret" scene={<IsoScene state={busy ? 'unlocking' : 'locked'} />}>
+        This link has no key in it. The sender should have sent the key separately. It stays in your browser; the
+        server only sees a value derived from it that can't decrypt anything.
+      </PageHead>
+      <form onSubmit={submit} noValidate className="mt-6 space-y-6">
+        <div>
+          <label htmlFor="key" className="label">
+            Decryption key
+          </label>
+          <input
+            id="key"
+            className="field font-mono text-sm"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'key-error' : undefined}
+          />
+          {error && (
+            <p id="key-error" className="mt-1.5 text-sm font-medium text-danger-ink">
+              {error}
+            </p>
+          )}
+        </div>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
+          {busy ? <Spinner label="Checking" /> : 'Continue'}
+        </button>
+      </form>
+    </Card>
+  );
+}
+
+function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; onOpened: (o: Opened) => void }) {
+  const { key, token, status } = unlocked;
+  const [passphrase, setPassphrase] = useState('');
+  const [errors, setErrors] = useState<Partial<Record<'passphrase' | 'form', string>>>({});
+  const [busy, setBusy] = useState(false);
+  const [gone, setGone] = useState(false);
+  // A one-time secret is deleted when fetched, so keep what came back to retry a wrong passphrase.
+  const fetched = useRef<OpenedSecret | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (status.has_passphrase && !passphrase) {
+      setErrors({ passphrase: 'Enter the passphrase you were given.' });
+      return;
+    }
+    setErrors({});
     setBusy(true);
     try {
-      if (!ciphertext.current) {
-        const res = await api.openSecret(id);
-        ciphertext.current = JSON.stringify(res.encrypted_data);
-      }
+      fetched.current ??= await api.openSecret(id, token);
+      const { encrypted_data, metadata } = fetched.current;
+      const ctx = {
+        id,
+        ttl: metadata.expires_at - metadata.created_at,
+        oneTime: metadata.one_time,
+        isFile: metadata.is_file,
+      };
       let plain: Uint8Array;
       try {
-        plain = await crypto.decryptClassic(ciphertext.current, key.trim(), status.has_passphrase ? passphrase : undefined);
+        plain = await crypto.decryptSecret(
+          JSON.stringify(encrypted_data),
+          key,
+          ctx,
+          status.has_passphrase ? passphrase : undefined,
+        );
       } catch {
         const burned = status.one_time ? ' The secret is already deleted from the server, so keep this tab open while you try again.' : '';
         setErrors(
           status.has_passphrase
-            ? { passphrase: `That passphrase or key is wrong.${burned}` }
-            : { key: `That key doesn't open this secret. Check you copied all of it.${burned}` },
+            ? { passphrase: `That passphrase is wrong.${burned}` }
+            : { form: "This secret couldn't be decrypted. The link may be damaged, or the stored copy was changed." },
         );
         return;
       }
-      onOpened(status.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
+      onOpened(metadata.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
     } catch (err) {
       if (err instanceof ApiError && err.notFound) setGone(true);
       else setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });
@@ -106,33 +199,6 @@ function Reveal({ id, status, onOpened }: { id: string; status: SecretStatus; on
       </PageHead>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         <Facts items={facts} />
-        {!linkKey && (
-          <div>
-            <label htmlFor="key" className="label">
-              Decryption key
-            </label>
-            <input
-              id="key"
-              className="field font-mono text-sm"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={errors.key ? true : undefined}
-              aria-describedby={errors.key ? 'key-error' : 'key-hint'}
-            />
-            {errors.key ? (
-              <p id="key-error" className="mt-1.5 text-sm font-medium text-danger-ink">
-                {errors.key}
-              </p>
-            ) : (
-              <p id="key-hint" className="hint">
-                This link has no key in it. The sender should have sent it separately.
-              </p>
-            )}
-          </div>
-        )}
-        {linkKey && errors.key && <Alert tone="danger">{errors.key}</Alert>}
         {status.has_passphrase && (
           <PasswordInput
             label="Passphrase"

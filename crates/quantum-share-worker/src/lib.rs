@@ -54,7 +54,12 @@ fn secure<B>(mut res: Response<B>, config: &Config, path: &str) -> Response<B> {
         HeaderName::from_static("permissions-policy"),
         "camera=(), microphone=(), geolocation=()",
     );
-    set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    // Two years, covering subdomains of this host. Never `preload`: the preload list works on
+    // whole registrable domains, so it would bind brainfish.ai, which other projects own.
+    set(
+        header::STRICT_TRANSPORT_SECURITY,
+        "max-age=63072000; includeSubDomains",
+    );
     if is_private(path) {
         set(HeaderName::from_static("x-robots-tag"), "noindex, nofollow");
     }

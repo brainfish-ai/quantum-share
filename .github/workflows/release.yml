@@ -1,8 +1,9 @@
 name: Release
 
-# Builds and publishes a release: qshare archives with SHA256SUMS on the GitHub Release,
-# multi-arch images on ghcr.io, build provenance for both, then a production deploy that waits
-# for the `production` environment's approval. See docs/releasing.md.
+# Builds and publishes a release: qshare archives and the web bundle with SHA256SUMS on the
+# GitHub Release, multi-arch images on ghcr.io, build provenance for all of them, then a
+# production deploy that waits for the `production` environment's approval. See
+# docs/releasing.md.
 #
 # Pull requests that touch the release build run it as a dry run: everything is built,
 # nothing is published or deployed.
@@ -44,6 +45,9 @@ on:
       - Dockerfile.release
       - Cargo.lock
       - crates/quantum-share-cli/**
+      - web/package-lock.json
+      - web/scripts/**
+      - web/vite.config.ts
 
 permissions: {}
 
@@ -195,6 +199,53 @@ jobs:
           path: server/
           if-no-files-found: error
 
+  web:
+    name: Web bundle
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build
+        working-directory: web
+        run: npm ci && npm run wasm && npm run build && npm run check:integrity
+      # The manifest lists every file the site serves; scripts/verify-deployment.mjs compares a
+      # live site with it. The build info names the toolchain needed to rebuild it identically.
+      - name: Package
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          (cd web && npm run -s manifest) > out/web-SHA256SUMS
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+            -C web/dist -czf "out/quantum-share-web-$TAG.tar.gz" .
+          {
+            echo "commit $(git rev-parse HEAD)"
+            rustc -V; cargo -V; wasm-pack -V
+            echo "node $(node -v)"; echo "npm $(npm -v)"
+          } > out/web-build-info.txt
+          cat out/web-build-info.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web
+          path: out/*
+          if-no-files-found: error
+
   images:
     name: Image ${{ matrix.name }}
     needs: [plan, binaries]
@@ -268,7 +319,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [plan, binaries, images]
+    needs: [plan, binaries, web, images]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -281,10 +332,14 @@ jobs:
           pattern: cli-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: dist
       - name: Checksums
         working-directory: dist
         run: |
-          sha256sum qshare-* > SHA256SUMS
+          sha256sum qshare-* quantum-share-web-* web-SHA256SUMS web-build-info.txt > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: vars.ATTESTATIONS != 'false'

@@ -13,7 +13,7 @@ export const DESCRIPTION =
 export const FAQ: { q: string; a: string }[] = [
   {
     q: 'What is post-quantum encryption?',
-    a: 'Encryption built to hold up against quantum computers. Requests use ML-KEM-768, the NIST standard FIPS 203, together with X25519. Links use a random 256-bit key, which a quantum computer can’t guess.',
+    a: 'Encryption built to hold up against quantum computers. Requests use X-Wing: ML-KEM-768, the NIST standard FIPS 203, together with X25519. Links use a random 256-bit key, which a quantum computer can’t guess.',
   },
   {
     q: 'Why share secrets this way?',
@@ -60,7 +60,7 @@ export function jsonLd(): WithContext<Organization | SoftwareApplication | FAQPa
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
     featureList: [
       'End-to-end encryption in the browser with XChaCha20-Poly1305',
-      'Hybrid post-quantum key exchange: X25519 + ML-KEM-768',
+      'Hybrid post-quantum key exchange: X-Wing (ML-KEM-768 + X25519)',
       'Optional passphrase, derived with Argon2id',
       'Links that open once, or expire after 1 hour, 1 day or 1 week',
       'Request mode: ask someone to send you a secret',

@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { createRequest, otherBrowser } from './helpers';
+import { createRequest, otherBrowser, replyToken } from './helpers';
 
 test('PQC request: reply from another browser, read once', async ({ page, browser }, info) => {
   const link = await createRequest(page);
-  expect(link).toMatch(/\/r\/[A-Za-z0-9_-]+#[0-9a-f]{16}$/);
+  expect(link).toMatch(/\/r\/[A-Za-z0-9_-]+#[a-z2-7]{32}$/);
   await expect(page.getByTestId('request-row')).toHaveCount(1);
   await expect(page.getByTestId('request-row')).toContainText('Waiting for reply');
 
@@ -66,15 +66,40 @@ test('PQC request: reply with a file', async ({ page }, info) => {
   expect(Buffer.compare(await readFile(saved), bytes)).toBe(0);
 });
 
-test('a changed fingerprint blocks sending', async ({ page }) => {
+test('a server that swaps the key is caught before anything is sent', async ({ page, browser }, info) => {
   const link = await createRequest(page);
-  await page.goto(link.replace(/#.*$/, '#0000000000000000'));
-  await expect(page.getByTestId('fingerprint-mismatch')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Encrypt and send' })).toBeDisabled();
+  const other = await createRequest(page);
+  const sender = await otherBrowser(browser, info);
+  const otherKey = await (async () => {
+    const res = await sender.page.request.get(`/api/requests/${new URL(other).pathname.split('/').pop()}`, {
+      headers: { authorization: `Bearer ${replyToken(other)}` },
+    });
+    return (await res.json()).public_key as string;
+  })();
+  await sender.page.route('**/api/requests/*', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), public_key: otherKey } });
+  });
+  await sender.page.goto(link);
+  await expect(sender.page.getByTestId('fingerprint-mismatch')).toBeVisible();
+  await expect(sender.page.getByRole('button', { name: 'Encrypt and send' })).toBeDisabled();
+  await sender.context.close();
+});
 
+test('request links with a missing, changed or old fingerprint', async ({ page }) => {
+  const link = await createRequest(page);
   await page.goto(link.replace(/#.*$/, ''));
-  await expect(page.getByTestId('fingerprint-missing')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Encrypt and send' })).toBeEnabled();
+  await expect(page.getByRole('heading', { name: 'This request link is incomplete' })).toBeVisible();
+
+  // The fingerprint is also what lets a browser see the request, so a changed one finds nothing.
+  await page.goto(link.replace(/#.*$/, '#' + 'a'.repeat(32)));
+  await expect(page.getByRole('heading', { name: 'This request link no longer works' })).toBeVisible();
+
+  await page.goto(link.replace(/#.*$/, '#not-a-fingerprint'));
+  await expect(page.getByRole('heading', { name: 'This request link is damaged' })).toBeVisible();
+
+  await page.goto(link.replace(/#.*$/, '#0123456789abcdef'));
+  await expect(page.getByRole('heading', { name: 'This request link is from an older version' })).toBeVisible();
 });
 
 test('removing a request revokes the link', async ({ page }) => {
@@ -87,6 +112,57 @@ test('removing a request revokes the link', async ({ page }) => {
 });
 
 test('unknown request link', async ({ page }) => {
-  await page.goto('/r/doesnotexist#0123456789abcdef');
+  await page.goto('/r/AAAAAAAAAAAAAAAAAAAAAA#' + 'a'.repeat(32));
   await expect(page.getByRole('heading', { name: 'This request link no longer works' })).toBeVisible();
+});
+
+test('private keys are sealed in storage and deleted once the reply is read', async ({ page }) => {
+  const link = await createRequest(page);
+  const stored = () => page.evaluate(() => localStorage.getItem('quantum-share.requests.v2') ?? '');
+  const raw = await stored();
+  const [entry] = JSON.parse(raw);
+  expect(entry.sealed.data).toBeTruthy();
+  for (const field of ['seed', 'token', 'ml_kem_seed', 'x25519_secret']) expect(entry).not.toHaveProperty(field);
+
+  await page.goto(link);
+  await page.getByLabel('Secret', { exact: true }).fill('sealed at rest');
+  await page.getByRole('button', { name: 'Encrypt and send' }).click();
+  await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible();
+  await page.goto('/request');
+  await page.getByRole('link', { name: 'Read reply' }).click();
+  await page.getByRole('button', { name: 'Decrypt reply' }).click();
+  await expect(page.getByTestId('secret-text')).toHaveText('sealed at rest');
+  const [after] = JSON.parse(await stored());
+  expect(after.collected).toBe(true);
+  expect(after).not.toHaveProperty('sealed');
+});
+
+test('requests saved in plaintext by an older version are sealed and the plaintext removed', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'quantum-share.requests',
+      JSON.stringify([
+        {
+          server: location.origin,
+          id: 'legacy-request',
+          token: 'dG9rZW4',
+          public_key: 'cGs',
+          ml_kem_seed: 'c2VlZA',
+          x25519_secret: 'eA',
+          expires_at: 1,
+          created_at: 1,
+        },
+      ]),
+    ),
+  );
+  await page.goto('/request');
+  await expect(page.getByTestId('request-row')).toContainText('Expired');
+  const after = await page.evaluate(() => ({
+    legacy: localStorage.getItem('quantum-share.requests'),
+    sealed: localStorage.getItem('quantum-share.requests.v2') ?? '',
+  }));
+  expect(after.legacy).toBeNull();
+  expect(after.sealed).not.toContain('c2VlZA');
+  expect(JSON.parse(after.sealed)[0].sealed.data).toBeTruthy();
 });

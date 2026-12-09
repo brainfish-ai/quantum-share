@@ -42,31 +42,44 @@ Made by [Brainfish](https://brainfish.ai), and running at https://share.brainfis
 
 **Sending a secret**
 
-1. The browser generates a random 256-bit key and encrypts with XChaCha20-Poly1305.
-2. With a passphrase, an Argon2id key (64 MiB, 3 passes) is XORed with the random key, so both are needed.
-3. The ciphertext is uploaded. The server returns an id; the link is `/s/{id}#{key}`.
-4. The recipient confirms before decrypting, so chat-app link previews can't burn a one-time secret.
-   Opening reads and deletes in one step (Redis `GETDEL`, or the secret's Durable Object on Cloudflare), so
-   two people can't both read a one-time secret.
+1. The browser picks a random 128-bit id and a random 256-bit link key. It encrypts with
+   XChaCha20-Poly1305 under a key derived from the link key with HKDF-SHA3-256. The format version, the
+   id, the expiry and the one-time, passphrase and file flags are bound in as associated data, so the
+   server can't change them without decryption failing.
+2. With a passphrase, an Argon2id key (64 MiB, 3 passes) goes into the same HKDF, so both are needed.
+3. The upload carries a hash of a retrieval token, which is also derived from the link key. The link is
+   `/s/{id}#{key}`. To read anything back, the recipient's browser presents the token, so knowing the id
+   alone gets a 404. The server stores only the token's hash.
+4. The page reads the key from the address bar, then removes it from the URL and history. The recipient
+   confirms before decrypting, so chat-app link previews can't burn a one-time secret. Opening reads and
+   deletes in one step (Redis `GETDEL`, or the secret's Durable Object on Cloudflare), so two people
+   can't both read a one-time secret.
 
 **Requesting a secret**
 
-1. The requester's browser creates an X25519 + ML-KEM-768 key pair and registers the public key.
-   The link is `/r/{id}#{fingerprint}`, where the fingerprint is the first 8 bytes of SHA3-256 of the public key.
-2. The sender's browser checks the public key against the fingerprint, then encapsulates to both keys.
-   The two shared secrets are combined with HKDF-SHA3-256 and used with XChaCha20-Poly1305.
-3. The server accepts one reply. The requester collects it with a bearer token, and the server deletes it.
+1. The requester's browser creates an [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)
+   key, the hybrid of ML-KEM-768 (FIPS 203) and X25519, from a 32-byte seed. It registers the public key
+   and the hash of a collect token derived from the seed.
+2. The link is `/r/{id}#{fingerprint}`. The fingerprint is 160 bits of SHA3-256 of the public key,
+   written as 32 base32 characters. The sender's browser derives a reply token from it to fetch the
+   public key, and refuses to encrypt if the key doesn't match the fingerprint.
+3. The sender encapsulates to the X-Wing key and encrypts with XChaCha20-Poly1305, bound to the request id.
+4. The server accepts one reply. The requester collects it with the collect token, and the server deletes it.
 
-The private key is stored in the requester's browser (localStorage) and can be exported as a key file,
-which the CLI also reads.
+The seed is sealed in the requester's browser with a non-extractable WebCrypto key and deleted once the
+reply is read. It can be exported as a key file, which the CLI also reads.
+
+Links and key files from before format v2 still open; new ones are always v2. See
+[SECURITY.md](SECURITY.md#format-versions).
 
 **Email (optional).** The sender can email the link. By default the email has no key, and the page tells
 them to send the key another way; putting the key in the email is a separate choice behind a warning. A
 request can email the requester once when the reply arrives. Email goes through Resend, and addresses
 aren't kept after sending.
 
-**What the server stores:** ciphertext, expiry, and flags for one-time, passphrase and file. Never the
-key, passphrase, file name or plaintext. See [SECURITY.md](SECURITY.md) for the threat model.
+**What the server stores:** ciphertext, expiry, flags for one-time, passphrase and file, and hashes of the
+access tokens. Never the key, passphrase, file name or plaintext. See [SECURITY.md](SECURITY.md) and
+[docs/threat-model.md](docs/threat-model.md).
 
 ## Run it
 
@@ -136,16 +149,20 @@ cargo install --locked --path crates/quantum-share-cli   # from a checkout
 ```
 
 ```bash
-qshare create "db password: hunter2"          # prints a link; opens once, deleted after 1 hour
-qshare create --file id_ed25519 -e 1d -p "pw"  # a file, 1 day, passphrase required
-qshare create --keep -e 1w "wifi: guest/guest" # can be opened until it expires
-qshare create --separate-key "token"           # link and key on separate lines
-qshare get "https://share.brainfish.ai/s/ID#KEY"
+echo "db password: hunter2" | qshare create   # prints a link; opens once, deleted after 1 hour
+qshare create --file id_ed25519 -e 1d -P      # a file, 1 day, asks for a passphrase
+qshare create --keep -e 1w < wifi.txt         # can be opened until it expires
+qshare create --separate-key < token.txt      # link and key on separate lines
+pbpaste | qshare get                          # reads the link from stdin; asks for a passphrase if needed
 
-qshare request                                 # prints a request link, writes qshare-request.json
-qshare reply "https://share.brainfish.ai/r/ID#FINGERPRINT" "the secret"
-qshare collect                                 # reads the reply, which the server then deletes
+qshare request                                # prints a request link, writes qshare-request.json
+qshare reply "https://share.brainfish.ai/r/ID#FINGERPRINT" < secret.txt
+qshare collect                                # reads the reply, then deletes the key file
 ```
+
+Secrets, keys and passphrases can also go on the command line, but then they're in shell history and
+visible to other local users, so `qshare` warns. Prefer stdin, `-P` to type a passphrase without echo,
+or the `QSHARE_PASSPHRASE` and `QSHARE_KEY` environment variables.
 
 It uses https://share.brainfish.ai unless you point it at another server with `--server` or
 `QSHARE_SERVER` (for local development, `http://localhost:3000`). Links and key files work in both the CLI and the
@@ -157,19 +174,20 @@ All bodies are JSON. Errors are `{"error": "<code>", "message": "..."}`.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/secrets` | Store `{encrypted_data, expiration, one_time, is_file}`. `expiration` is 3600, 86400 or 604800. Returns `{id, expires_at, one_time}`. |
-| `GET /api/secrets/{id}` | Metadata only: `{mode, has_passphrase, one_time, is_file, expires_at}`. |
-| `POST /api/secrets/{id}/open` | Returns the ciphertext. Deletes one-time secrets in the same operation. |
-| `POST /api/secrets/{id}/email` | Email the link to `{to}`, without its key unless `key` is given. `202`; `503` if email is off; `429` after 3 emails. |
-| `POST /api/requests` | Register `{public_key, expiration, notify_email?}`. Returns `{id, token, expires_at}`. |
-| `GET /api/requests/{id}` | `{public_key, expires_at, fulfilled, has_passphrase}`. |
-| `DELETE /api/requests/{id}` | Cancel a request. Needs `Authorization: Bearer <token>`. |
-| `POST /api/requests/{id}/reply` | Store one PQC-encrypted reply. `409` if already answered. |
-| `POST /api/requests/{id}/collect` | Return and delete the reply. Needs the bearer token. `409` if there's no reply yet. |
+| `POST /api/secrets` | Store `{id, retrieval_token_hash, encrypted_data, expiration, one_time, is_file}`. `expiration` is 3600, 86400 or 604800. Returns `{id, expires_at, one_time}`. `409` if the id is taken; `400 outdated_client` for format v1. |
+| `GET /api/secrets/{id}` | Metadata only: `{mode, has_passphrase, one_time, is_file, expires_at}`. Needs the retrieval token. |
+| `POST /api/secrets/{id}/open` | Returns the ciphertext and metadata. Deletes one-time secrets in the same operation. Needs the retrieval token. |
+| `POST /api/secrets/{id}/email` | Email the link to `{to}`, without its key unless `key` is given. Needs the retrieval token. `202`; `503` if email is off; `429` after 3 emails. |
+| `POST /api/requests` | Register `{v: 2, public_key, collect_token_hash, expiration, notify_email?}`. Returns `{id, expires_at}`. |
+| `GET /api/requests/{id}` | `{public_key, expires_at, fulfilled, has_passphrase}`. Needs the reply or collect token. |
+| `DELETE /api/requests/{id}` | Cancel a request. Needs the collect token. |
+| `POST /api/requests/{id}/reply` | Store one reply encrypted to the request's X-Wing key. Needs the reply token. `409` if already answered. |
+| `POST /api/requests/{id}/collect` | Return and delete the reply. Needs the collect token. `409` if there's no reply yet. |
 | `GET /api/config` | Optional features: `{email, turnstile_site_key, max_body_bytes}`. |
 | `GET /health` | `200` when storage answers, `503` otherwise. |
 
-Request bodies are capped at 15 MiB; the web app limits files to 10 MB. Too many requests from one IP get
+Tokens go in `Authorization: Bearer <token>`. A missing or wrong token gets the same `404` as an id that
+doesn't exist. Request bodies are capped at 15 MiB; the web app limits files to 10 MB. Too many requests from one IP get
 `429`. With Turnstile on, creating secrets and requests and sending email need a `cf-turnstile-response`
 header.
 

@@ -16,5 +16,6 @@ clap = { version = "4", features = ["derive", "env"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { version = "0.13", features = ["json", "blocking", "rustls"], default-features = false }
-x25519-dalek = { workspace = true }
 anyhow = "1"
+zeroize = { workspace = true }
+rpassword = "7"

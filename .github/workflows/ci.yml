@@ -146,6 +146,28 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Check Subresource Integrity
+        working-directory: web
+        run: npm run check:integrity
+
+      # A second build from a copy at another path must match byte for byte, so anyone can
+      # rebuild a release and compare it with what the site serves.
+      - name: Reproducible web build
+        run: |
+          set -euo pipefail
+          (cd web && npm run -s manifest) > first.sums
+          copy="$RUNNER_TEMP/rebuild"
+          mkdir -p "$copy"
+          git ls-files -z | xargs -0 cp --parents -t "$copy"
+          cd "$copy/web"
+          npm ci --no-audit --no-fund
+          CARGO_TARGET_DIR="$RUNNER_TEMP/rebuild-target" npm run wasm
+          npm run build
+          npm run -s manifest > "$GITHUB_WORKSPACE/second.sums"
+          cd "$GITHUB_WORKSPACE"
+          diff -u first.sums second.sums
+          echo "$(wc -l < first.sums) files identical"
+
       - name: Install Chromium
         working-directory: web
         run: npx playwright install --with-deps chromium
@@ -262,7 +284,8 @@ jobs:
           set -euo pipefail
           curl -sfI http://127.0.0.1:8787/s/some-id | tee headers.txt
           grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
-          grep -qi "strict-transport-security: max-age=31536000" headers.txt
+          grep -qi "strict-transport-security: max-age=63072000; includeSubDomains" headers.txt
+          if grep -qi "strict-transport-security: .*preload" headers.txt; then echo "::error::HSTS must not preload"; exit 1; fi
           grep -qi "cache-control: no-cache" headers.txt
           grep -qi "referrer-policy: no-referrer" headers.txt
           grep -qi "x-robots-tag: noindex, nofollow" headers.txt

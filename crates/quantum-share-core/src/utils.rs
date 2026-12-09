@@ -1,28 +1,36 @@
 use crate::{Error, Result};
-use argon2::{
-    password_hash::{PasswordHasher, SaltString},
-    Algorithm, Argon2, Params, Version,
-};
+use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use zeroize::Zeroizing;
+
+/// Argon2id cost: 64 MiB, 3 passes, 4 lanes. Shared by v1 and v2.
+pub const ARGON2_MEMORY_KIB: u32 = 65536;
+pub const ARGON2_ITERATIONS: u32 = 3;
+pub const ARGON2_LANES: u32 = 4;
+pub const SALT_SIZE: usize = 16;
 
 /// Generate cryptographically secure random bytes
 pub fn generate_random_bytes(len: usize) -> Result<Vec<u8>> {
     let mut bytes = vec![0u8; len];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
+    getrandom::getrandom(&mut bytes).map_err(|_| Error::Random)?;
     Ok(bytes)
 }
 
-/// Generate a random 256-bit key
-pub fn generate_key() -> Result<[u8; 32]> {
-    let bytes = generate_random_bytes(32)?;
-    Ok(bytes.try_into().unwrap())
+/// Fill a fixed-size buffer with random bytes.
+pub fn random_array<const N: usize>() -> Result<Zeroizing<[u8; N]>> {
+    let mut out = Zeroizing::new([0u8; N]);
+    getrandom::getrandom(out.as_mut()).map_err(|_| Error::Random)?;
+    Ok(out)
 }
 
-/// Generate a random ID
+/// Generate a random 256-bit key
+pub fn generate_key() -> Result<Zeroizing<[u8; 32]>> {
+    random_array::<32>()
+}
+
+/// Generate a random 128-bit identifier, as 22 base64url characters.
 pub fn generate_id() -> Result<String> {
-    let bytes = generate_random_bytes(16)?;
-    Ok(bytes_to_base64(&bytes))
+    Ok(bytes_to_base64(random_array::<16>()?.as_ref()))
 }
 
 /// Convert bytes to base64url
@@ -35,54 +43,32 @@ pub fn base64_to_bytes(s: &str) -> Result<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(s).map_err(Error::from)
 }
 
-/// Derive a key from a passphrase using Argon2id
-pub fn derive_key_from_passphrase(passphrase: &str, salt: &[u8]) -> Result<[u8; 32]> {
-    let params = Params::new(65536, 3, 4, Some(32)).map_err(|_| Error::PassphraseDerivation)?;
+/// Decode base64url into exactly `N` bytes.
+pub fn base64_to_array<const N: usize>(s: &str) -> Result<Zeroizing<[u8; N]>> {
+    let bytes = Zeroizing::new(base64_to_bytes(s)?);
+    let mut out = Zeroizing::new([0u8; N]);
+    if bytes.len() != N {
+        return Err(Error::InvalidKeySize {
+            expected: N,
+            got: bytes.len(),
+        });
+    }
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
 
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-
-    let salt_string = SaltString::encode_b64(salt).map_err(|_| Error::PassphraseDerivation)?;
-
-    let hash = argon2
-        .hash_password(passphrase.as_bytes(), &salt_string)
+/// Derive a 256-bit key from a passphrase with Argon2id (RFC 9106), v1.3.
+pub fn derive_key_from_passphrase(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_LANES, Some(32))
         .map_err(|_| Error::PassphraseDerivation)?;
-
-    let hash_bytes = hash.hash.ok_or(Error::PassphraseDerivation)?;
-    let mut key = [0u8; 32];
-    key.copy_from_slice(hash_bytes.as_bytes());
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut key = Zeroizing::new([0u8; 32]);
+    argon2
+        .hash_password_into(passphrase.as_bytes(), salt, key.as_mut())
+        .map_err(|_| Error::PassphraseDerivation)?;
     Ok(key)
 }
 
-/// XOR two byte arrays for key combination
-pub fn xor_keys(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
-    let mut result = [0u8; 32];
-    for i in 0..32 {
-        result[i] = a[i] ^ b[i];
-    }
-    result
-}
-
-/// Short fingerprint of a public key: the first 8 bytes of SHA3-256, as 16 lowercase hex digits.
-///
-/// Request links carry it in the URL fragment so the sender can detect a public key
-/// that was swapped on the server.
-pub fn public_key_fingerprint(public_key: &[u8]) -> String {
-    use sha3::{Digest, Sha3_256};
-
-    Sha3_256::digest(public_key)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Securely combine two keys using HKDF
-pub fn combine_keys(key1: &[u8], key2: &[u8]) -> Result<[u8; 32]> {
-    use hkdf::Hkdf;
-    use sha3::Sha3_256;
-
-    let hk = Hkdf::<Sha3_256>::new(None, &[key1, key2].concat());
-    let mut okm = [0u8; 32];
-    hk.expand(b"quantum-share-hybrid-kem", &mut okm)
-        .map_err(|_| Error::Encryption("HKDF expansion failed".into()))?;
-    Ok(okm)
+pub(crate) fn utf8(bytes: Zeroizing<Vec<u8>>) -> Result<String> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| Error::Decryption("Invalid UTF-8".into()))
 }

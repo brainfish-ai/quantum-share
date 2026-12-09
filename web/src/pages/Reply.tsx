@@ -1,52 +1,112 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLoaderData, useLocation, type LoaderFunctionArgs } from 'react-router';
+import { Link, useLoaderData, type LoaderFunctionArgs } from 'react-router';
 import { api, ApiError, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
+import { forgetFragment, takeFragment } from '../lib/fragment';
 import { formatTime, groupFingerprint } from '../lib/format';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, PageHead, PasswordInput, Spinner } from '../components/ui';
 import { Gone } from './Open';
 
-type LoaderData = { id: string; status: RequestStatus; fingerprint: string } | { id: string; gone: true };
+type Problem = 'missing' | 'outdated' | 'damaged';
+type LoaderData =
+  | { id: string; status: RequestStatus; fingerprint: string; token: string; matches: boolean }
+  | { id: string; problem: Problem }
+  | { id: string; gone: true };
 
-export async function replyLoader({ params }: LoaderFunctionArgs): Promise<LoaderData> {
+/**
+ * The fingerprint after `#` does two jobs: it checks the key the server hands out, and the
+ * token that lets this browser see the request is derived from it.
+ */
+export async function replyLoader({ params, request }: LoaderFunctionArgs): Promise<LoaderData> {
   const id = params.id!;
+  const fragment = takeFragment(new URL(request.url).pathname);
+  if (!fragment) return { id, problem: 'missing' };
+  if (await crypto.isLegacyFingerprint(fragment)) return { id, problem: 'outdated' };
+  let fingerprint: string;
   try {
-    const status = await api.requestStatus(id);
-    return { id, status, fingerprint: await crypto.fingerprint(status.public_key) };
+    fingerprint = await crypto.normalizeFingerprint(fragment);
+  } catch {
+    return { id, problem: 'damaged' };
+  }
+  const token = await crypto.replyToken(fingerprint);
+  try {
+    const status = await api.requestStatus(id, token);
+    const matches = (await crypto.fingerprint(status.public_key)) === fingerprint;
+    return { id, status, fingerprint, token, matches };
   } catch (err) {
     if (err instanceof ApiError && err.notFound) return { id, gone: true };
     throw err;
   }
 }
 
-type Check = 'match' | 'mismatch' | 'missing';
-
 export default function ReplyPage() {
   const data = useLoaderData() as LoaderData;
   const [sent, setSent] = useState(false);
   if (sent) return <Sent />;
+  if ('problem' in data) return <BadLink problem={data.problem} />;
   if ('gone' in data || data.status.fulfilled) return <Gone kind="request" />;
-  return <ReplyForm key={data.id} id={data.id} status={data.status} fingerprint={data.fingerprint} onSent={() => setSent(true)} />;
+  return (
+    <ReplyForm
+      key={data.id}
+      id={data.id}
+      status={data.status}
+      fingerprint={data.fingerprint}
+      token={data.token}
+      matches={data.matches}
+      onSent={() => {
+        forgetFragment(window.location.pathname);
+        setSent(true);
+      }}
+    />
+  );
+}
+
+function BadLink({ problem }: { problem: Problem }) {
+  const text: Record<Problem, [string, string]> = {
+    missing: [
+      'This request link is incomplete',
+      "The part after the # is missing. It identifies the person's key, so without it we can't check who you'd be sending to. Ask them to send the whole link again.",
+    ],
+    damaged: [
+      'This request link is damaged',
+      "The part after the # isn't a key fingerprint. Check you copied the whole link, or ask for it again.",
+    ],
+    outdated: [
+      'This request link is from an older version',
+      'Quantum Share now uses stronger request keys and longer fingerprints, and links made before that no longer accept replies. Ask the person to create a new request link.',
+    ],
+  };
+  const [title, body] = text[problem];
+  return (
+    <Card>
+      <PageHead focus title={title} scene={<IsoScene state="burned" />}>
+        {body}
+      </PageHead>
+      <Link to="/" className="btn-secondary mt-6">
+        Send a secret
+      </Link>
+    </Card>
+  );
 }
 
 function ReplyForm({
   id,
   status,
   fingerprint,
+  token,
+  matches,
   onSent,
 }: {
   id: string;
   status: RequestStatus;
   fingerprint: string;
+  token: string;
+  matches: boolean;
   onSent: () => void;
 }) {
-  const { hash } = useLocation();
-  const expected = hash.replace(/^#/, '').toLowerCase();
-  const check: Check = !expected ? 'missing' : expected === fingerprint ? 'match' : 'mismatch';
-
   const [mode, setMode] = useState<'text' | 'file'>('text');
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -59,7 +119,7 @@ function ReplyForm({
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (busy || check === 'mismatch') return;
+    if (busy || !matches) return;
     const next: typeof errors = {};
     if (mode === 'text' && !text.trim()) next.content = 'Enter the text you want to send.';
     if (mode === 'file' && !file) next.content = errors.content ?? 'Choose a file to send.';
@@ -70,8 +130,10 @@ function ReplyForm({
     setBusy(true);
     try {
       const data = mode === 'file' ? await packFile(file!) : encodeText(text);
-      const encrypted = await crypto.encryptPqc(data, status.public_key, usePassphrase ? passphrase : undefined);
-      await api.reply(id, { encrypted_data: JSON.parse(encrypted), is_file: mode === 'file' });
+      const isFile = mode === 'file';
+      const encrypted = await crypto.encryptReply(data, status.public_key, id, isFile, usePassphrase ? passphrase : undefined);
+      data.fill(0);
+      await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile });
       onSent();
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });
@@ -92,23 +154,16 @@ function ReplyForm({
         decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.
       </PageHead>
 
-      <div className="mt-6" data-testid={`fingerprint-${check}`}>
-        {check === 'match' && (
+      <div className="mt-6" data-testid={`fingerprint-${matches ? 'match' : 'mismatch'}`}>
+        {matches ? (
           <Alert tone="success" title="Key fingerprint matches">
             <span className="font-mono">{groupFingerprint(fingerprint)}</span>. If they told you their fingerprint, it
             should be the same.
           </Alert>
-        )}
-        {check === 'mismatch' && (
+        ) : (
           <Alert tone="danger" title="This link has been changed">
             The key on the server doesn't match the fingerprint in the link, so sending is turned off. Ask for a new
             link.
-          </Alert>
-        )}
-        {check === 'missing' && (
-          <Alert tone="warning" title="This link has no fingerprint">
-            We can't check the key, so only send if you trust where the link came from. Key fingerprint:{' '}
-            <span className="font-mono">{groupFingerprint(fingerprint)}</span>
           </Alert>
         )}
       </div>
@@ -148,7 +203,7 @@ function ReplyForm({
           )}
         </div>
         {errors.form && <Alert tone="danger" title="Couldn't send">{errors.form}</Alert>}
-        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy || check === 'mismatch'}>
+        <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy || !matches}>
           {busy ? <Spinner label="Encrypting" /> : 'Encrypt and send'}
         </button>
       </form>

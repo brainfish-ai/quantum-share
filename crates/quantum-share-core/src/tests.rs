@@ -1,199 +1,249 @@
-//! Comprehensive tests for quantum-share-core
-
 use crate::*;
 
-#[test]
-fn test_classic_encrypt_decrypt() {
-    let plaintext = "Hello, Quantum World!";
-    let (encrypted, key) = encrypt_string_classic(plaintext, None, None).unwrap();
-    let decrypted = decrypt_string_classic(&encrypted, &key, None).unwrap();
-    assert_eq!(plaintext, decrypted);
+const ID: &str = "Zm9yLXRlc3RzLW9ubHkhIQ";
+
+fn ctx() -> SecretContext<'static> {
+    SecretContext {
+        id: ID,
+        ttl_seconds: 3600,
+        one_time: true,
+        is_file: false,
+    }
+}
+
+fn reply_ctx() -> ReplyContext<'static> {
+    ReplyContext {
+        request_id: ID,
+        is_file: false,
+    }
 }
 
 #[test]
-fn test_classic_with_passphrase() {
-    let plaintext = "Secret message";
-    let passphrase = "my-strong-passphrase";
-    let (encrypted, key) = encrypt_string_classic(plaintext, None, Some(passphrase)).unwrap();
-    let decrypted = decrypt_string_classic(&encrypted, &key, Some(passphrase)).unwrap();
-    assert_eq!(plaintext, decrypted);
-}
-
-#[test]
-fn test_classic_wrong_key_fails() {
-    let plaintext = "Secret";
-    let (encrypted, _) = encrypt_string_classic(plaintext, None, None).unwrap();
-    let wrong_key = generate_key().unwrap();
-    assert!(decrypt_string_classic(&encrypted, &wrong_key, None).is_err());
-}
-
-#[test]
-fn test_classic_binary_data() {
-    let data = vec![0u8, 1, 2, 3, 4, 255];
-    let (encrypted, key) = encrypt_classic(&data, None, None).unwrap();
-    let decrypted = decrypt_classic(&encrypted, &key, None).unwrap();
-    assert_eq!(data.as_slice(), decrypted.as_slice());
-}
-
-#[test]
-fn test_classic_unicode() {
-    let plaintext = "🔐 Quantum encryption with émojis! 中文";
-    let (encrypted, key) = encrypt_string_classic(plaintext, None, None).unwrap();
-    let decrypted = decrypt_string_classic(&encrypted, &key, None).unwrap();
-    assert_eq!(plaintext, decrypted);
-}
-
-#[test]
-fn test_classic_deterministic_key() {
-    let plaintext = "Test";
-    let key = generate_key().unwrap();
-    let (encrypted1, _) = encrypt_string_classic(plaintext, Some(&key), None).unwrap();
-    let (encrypted2, _) = encrypt_string_classic(plaintext, Some(&key), None).unwrap();
-
-    // Different nonces should produce different ciphertexts
-    assert_ne!(encrypted1.ciphertext, encrypted2.ciphertext);
-    assert_ne!(encrypted1.nonce, encrypted2.nonce);
-
-    // Both should decrypt correctly
-    let decrypted1 = decrypt_string_classic(&encrypted1, &key, None).unwrap();
-    let decrypted2 = decrypt_string_classic(&encrypted2, &key, None).unwrap();
-    assert_eq!(plaintext, decrypted1);
-    assert_eq!(plaintext, decrypted2);
-}
-
-#[test]
-fn test_pqc_encrypt_decrypt() {
-    let plaintext = "PQC secured message";
-    let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-
-    let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
-    let decrypted = decrypt_string_pqc(&encrypted, &secret_key, None).unwrap();
-
-    assert_eq!(plaintext, decrypted);
-}
-
-#[test]
-fn test_pqc_with_passphrase() {
-    let plaintext = "PQC with passphrase";
-    let passphrase = "quantum-safe";
-    let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-
-    let encrypted = encrypt_string_pqc(plaintext, &public_key, Some(passphrase)).unwrap();
-    let decrypted = decrypt_string_pqc(&encrypted, &secret_key, Some(passphrase)).unwrap();
-
-    assert_eq!(plaintext, decrypted);
-}
-
-#[test]
-fn test_pqc_binary_data() {
-    let data = vec![255u8; 1000];
-    let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-
-    let encrypted = encrypt_pqc(&data, &public_key, None).unwrap();
-    let decrypted = decrypt_pqc(&encrypted, &secret_key, None).unwrap();
-
-    assert_eq!(data.as_slice(), decrypted.as_slice());
-}
-
-#[test]
-fn test_pqc_unicode() {
-    let plaintext = "🛡️ Post-quantum security! 安全";
-    let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-
-    let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
-    let decrypted = decrypt_string_pqc(&encrypted, &secret_key, None).unwrap();
-
-    assert_eq!(plaintext, decrypted);
-}
-
-#[test]
-fn test_hybrid_keypair_serialization() {
-    let (public_key, _) = generate_hybrid_keypair().unwrap();
-    let bytes = public_key.to_bytes();
-    let decoded = HybridPublicKey::from_bytes(&bytes).unwrap();
-
-    assert_eq!(public_key.to_bytes(), decoded.to_bytes());
-}
-
-#[test]
-fn test_utils_generate_id() {
-    let id1 = generate_id().unwrap();
-    let id2 = generate_id().unwrap();
-    assert_ne!(id1, id2);
-    assert!(!id1.is_empty());
-}
-
-#[test]
-fn test_utils_base64_roundtrip() {
-    let data = b"test data";
-    let encoded = bytes_to_base64(data);
-    let decoded = base64_to_bytes(&encoded).unwrap();
-    assert_eq!(data, decoded.as_slice());
-}
-
-#[test]
-fn test_passphrase_derivation() {
-    let passphrase = "my-passphrase";
-    let salt = generate_random_bytes(16).unwrap();
-
-    let key1 = derive_key_from_passphrase(passphrase, &salt).unwrap();
-    let key2 = derive_key_from_passphrase(passphrase, &salt).unwrap();
-
-    // Same passphrase and salt should produce same key
-    assert_eq!(key1, key2);
-}
-
-#[test]
-fn test_serialization_classic() {
-    let plaintext = "Test serialization";
-    let (encrypted, _) = encrypt_string_classic(plaintext, None, None).unwrap();
-
-    let json = serde_json::to_string(&encrypted).unwrap();
-    let deserialized: ClassicEncrypted = serde_json::from_str(&json).unwrap();
-
-    assert_eq!(encrypted.ciphertext, deserialized.ciphertext);
-    assert_eq!(encrypted.nonce, deserialized.nonce);
-}
-
-#[test]
-fn test_serialization_pqc() {
-    let plaintext = "Test PQC serialization";
-    let (public_key, _) = generate_hybrid_keypair().unwrap();
-    let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
-
-    let json = serde_json::to_string(&encrypted).unwrap();
-    let deserialized: PqcEncrypted = serde_json::from_str(&json).unwrap();
-
-    assert_eq!(encrypted.ciphertext, deserialized.ciphertext);
-    assert_eq!(encrypted.ml_kem_ciphertext, deserialized.ml_kem_ciphertext);
-}
-
-#[test]
-fn test_public_key_fingerprint() {
-    // SHA3-256("") = a7ffc6f8bf1ed766...
-    assert_eq!(public_key_fingerprint(b""), "a7ffc6f8bf1ed766");
-
-    let (a, _) = generate_hybrid_keypair().unwrap();
-    let (b, _) = generate_hybrid_keypair().unwrap();
-    let fa = public_key_fingerprint(&a.to_bytes());
-    assert_eq!(fa.len(), 16);
-    assert_eq!(fa, public_key_fingerprint(&a.to_bytes()));
-    assert_ne!(fa, public_key_fingerprint(&b.to_bytes()));
-}
-
-#[test]
-fn test_encrypted_data_variant_detection() {
-    let (pk, _) = generate_hybrid_keypair().unwrap();
-    let pqc_json = serde_json::to_string(&encrypt_string_pqc("x", &pk, None).unwrap()).unwrap();
-    assert!(matches!(
-        serde_json::from_str::<EncryptedData>(&pqc_json).unwrap(),
-        EncryptedData::Pqc(_)
+fn secret_round_trips() {
+    let sealed = encrypt_secret("Hello, Quantum World! 🔐 中文".as_bytes(), &ctx(), None).unwrap();
+    assert_eq!(sealed.encrypted.v, FORMAT_V2);
+    assert!(sealed.encrypted.salt.is_none());
+    let text = decrypt_secret_string(&sealed.encrypted, &sealed.link_key, &ctx(), None).unwrap();
+    assert_eq!(text, "Hello, Quantum World! 🔐 中文");
+    assert_eq!(sealed.retrieval_token, retrieval_token(&sealed.link_key));
+    assert!(token_matches(
+        &sealed.retrieval_token,
+        &sealed.retrieval_token_hash
     ));
+}
 
-    let (classic, _) = encrypt_string_classic("x", None, None).unwrap();
-    let classic_json = serde_json::to_string(&classic).unwrap();
+#[test]
+fn secret_with_passphrase() {
+    let sealed = encrypt_secret(b"Secret", &ctx(), Some("my-strong-passphrase")).unwrap();
+    assert!(sealed.encrypted.salt.is_some());
+    let opened = decrypt_secret(
+        &sealed.encrypted,
+        &sealed.link_key,
+        &ctx(),
+        Some("my-strong-passphrase"),
+    )
+    .unwrap();
+    assert_eq!(opened.as_slice(), b"Secret");
     assert!(matches!(
-        serde_json::from_str::<EncryptedData>(&classic_json).unwrap(),
+        decrypt_secret(&sealed.encrypted, &sealed.link_key, &ctx(), None),
+        Err(Error::PassphraseRequired)
+    ));
+    assert!(decrypt_secret(&sealed.encrypted, &sealed.link_key, &ctx(), Some("wrong")).is_err());
+}
+
+#[test]
+fn secret_rejects_wrong_key() {
+    let sealed = encrypt_secret(b"Secret", &ctx(), None).unwrap();
+    let wrong = generate_key().unwrap();
+    assert!(decrypt_secret(&sealed.encrypted, &wrong, &ctx(), None).is_err());
+}
+
+#[test]
+fn secret_metadata_is_authenticated() {
+    let sealed = encrypt_secret(b"bound", &ctx(), None).unwrap();
+    let other_id = "b3RoZXItaWQtZm9yLXRlcw";
+    let tampered = [
+        SecretContext {
+            id: other_id,
+            ..ctx()
+        },
+        SecretContext {
+            ttl_seconds: 7 * 86_400,
+            ..ctx()
+        },
+        SecretContext {
+            one_time: false,
+            ..ctx()
+        },
+        SecretContext {
+            is_file: true,
+            ..ctx()
+        },
+    ];
+    for c in tampered {
+        assert!(
+            decrypt_secret(&sealed.encrypted, &sealed.link_key, &c, None).is_err(),
+            "{c:?} should not decrypt"
+        );
+    }
+
+    // Removing the passphrase salt changes the associated data too.
+    let sealed = encrypt_secret(b"bound", &ctx(), Some("pass")).unwrap();
+    let mut stripped = sealed.encrypted.clone();
+    stripped.salt = None;
+    assert!(decrypt_secret(&stripped, &sealed.link_key, &ctx(), None).is_err());
+}
+
+#[test]
+fn nonces_are_fresh() {
+    let a = encrypt_secret(b"Test", &ctx(), None).unwrap();
+    let b = encrypt_secret(b"Test", &ctx(), None).unwrap();
+    assert_ne!(a.encrypted.nonce, b.encrypted.nonce);
+    assert_ne!(a.link_key.as_ref(), b.link_key.as_ref());
+}
+
+#[test]
+fn unknown_versions_are_refused() {
+    let mut sealed = encrypt_secret(b"x", &ctx(), None).unwrap();
+    sealed.encrypted.v = 3;
+    assert!(matches!(
+        decrypt_secret(&sealed.encrypted, &sealed.link_key, &ctx(), None),
+        Err(Error::UnsupportedVersion(3))
+    ));
+}
+
+#[test]
+fn reply_round_trips() {
+    let key = RequestKey::generate().unwrap();
+    let pk = key.public_key();
+    assert_eq!(pk.len(), PUBLIC_KEY_SIZE);
+    let data = vec![255u8; 1000];
+    let env = encrypt_reply(&data, &pk, &reply_ctx(), None).unwrap();
+    assert_eq!(env.v, FORMAT_V2);
+    assert_eq!(env.algorithm, XWING_ALGORITHM);
+    let opened = decrypt_reply(&env, ReplyKey::XWing(&key), &reply_ctx(), None).unwrap();
+    assert_eq!(opened.as_slice(), data.as_slice());
+}
+
+#[test]
+fn reply_with_passphrase_and_binding() {
+    let key = RequestKey::generate().unwrap();
+    let env = encrypt_reply(b"pw", &key.public_key(), &reply_ctx(), Some("quantum-safe")).unwrap();
+    let opened = decrypt_reply(
+        &env,
+        ReplyKey::XWing(&key),
+        &reply_ctx(),
+        Some("quantum-safe"),
+    )
+    .unwrap();
+    assert_eq!(opened.as_slice(), b"pw");
+    assert!(decrypt_reply(&env, ReplyKey::XWing(&key), &reply_ctx(), None).is_err());
+
+    let moved = ReplyContext {
+        request_id: "b3RoZXItaWQtZm9yLXRlcw",
+        is_file: false,
+    };
+    assert!(decrypt_reply(&env, ReplyKey::XWing(&key), &moved, Some("quantum-safe")).is_err());
+    let as_file = ReplyContext {
+        is_file: true,
+        ..reply_ctx()
+    };
+    assert!(decrypt_reply(&env, ReplyKey::XWing(&key), &as_file, Some("quantum-safe")).is_err());
+}
+
+#[test]
+fn reply_needs_the_right_key() {
+    let key = RequestKey::generate().unwrap();
+    let other = RequestKey::generate().unwrap();
+    let env = encrypt_reply(b"x", &key.public_key(), &reply_ctx(), None).unwrap();
+    assert!(decrypt_reply(&env, ReplyKey::XWing(&other), &reply_ctx(), None).is_err());
+
+    let legacy = LegacyRequestKey {
+        ml_kem_seed: zeroize::Zeroizing::new([1u8; 64]),
+        x25519_secret: zeroize::Zeroizing::new([2u8; 32]),
+    };
+    assert!(matches!(
+        decrypt_reply(&env, ReplyKey::Legacy(&legacy), &reply_ctx(), None),
+        Err(Error::KeyMismatch)
+    ));
+}
+
+#[test]
+fn low_order_x25519_keys_are_refused() {
+    let mut pk = RequestKey::generate().unwrap().public_key();
+    let n = pk.len();
+    pk[n - 32..].fill(0);
+    assert!(matches!(
+        validate_request_public_key(&pk),
+        Err(Error::NonContributory)
+    ));
+    assert!(encrypt_reply(b"x", &pk, &reply_ctx(), None).is_err());
+
+    // A bad ML-KEM key (coefficient >= q) fails the FIPS 203 modulus check.
+    let mut pk = RequestKey::generate().unwrap().public_key();
+    pk[0] = 0xff;
+    pk[1] = 0xff;
+    assert!(validate_request_public_key(&pk).is_err());
+    assert!(validate_request_public_key(&pk[..100]).is_err());
+}
+
+#[test]
+fn zero_x25519_ciphertext_is_refused_on_decapsulation() {
+    let key = RequestKey::generate().unwrap();
+    let mut env = encrypt_reply(b"x", &key.public_key(), &reply_ctx(), None).unwrap();
+    let mut ct = base64_to_bytes(env.kem_ciphertext.as_ref().unwrap()).unwrap();
+    let n = ct.len();
+    ct[n - 32..].fill(0);
+    env.kem_ciphertext = Some(bytes_to_base64(&ct));
+    assert!(matches!(
+        decrypt_reply(&env, ReplyKey::XWing(&key), &reply_ctx(), None),
+        Err(Error::NonContributory)
+    ));
+}
+
+#[test]
+fn request_key_is_deterministic_from_seed() {
+    let key = RequestKey::generate().unwrap();
+    let again = RequestKey::from_base64(&bytes_to_base64(key.seed())).unwrap();
+    assert_eq!(key.public_key(), again.public_key());
+    assert_eq!(key.collect_token(), again.collect_token());
+    assert_ne!(
+        fingerprint(&key.public_key()),
+        fingerprint(&RequestKey::generate().unwrap().public_key())
+    );
+}
+
+#[test]
+fn envelopes_are_tagged_by_mode() {
+    let sealed = encrypt_secret(b"x", &ctx(), None).unwrap();
+    let json = serde_json::to_value(EncryptedData::Classic(sealed.encrypted)).unwrap();
+    assert_eq!(json["mode"], "classic");
+    assert_eq!(json["v"], 2);
+    assert!(matches!(
+        serde_json::from_value::<EncryptedData>(json).unwrap(),
         EncryptedData::Classic(_)
     ));
+
+    let key = RequestKey::generate().unwrap();
+    let env = encrypt_reply(b"x", &key.public_key(), &reply_ctx(), None).unwrap();
+    let json = serde_json::to_value(EncryptedData::Pqc(env)).unwrap();
+    assert_eq!(json["mode"], "pqc");
+    let back: EncryptedData = serde_json::from_value(json).unwrap();
+    assert_eq!(back.version(), FORMAT_V2);
+    assert!(!back.has_passphrase());
+}
+
+#[test]
+fn passphrase_derivation_is_stable() {
+    let salt = generate_random_bytes(16).unwrap();
+    let a = derive_key_from_passphrase("my-passphrase", &salt).unwrap();
+    let b = derive_key_from_passphrase("my-passphrase", &salt).unwrap();
+    assert_eq!(a.as_ref(), b.as_ref());
+}
+
+#[test]
+fn ids_are_random_and_valid() {
+    let a = generate_id().unwrap();
+    assert_ne!(a, generate_id().unwrap());
+    validate_id(&a).unwrap();
 }

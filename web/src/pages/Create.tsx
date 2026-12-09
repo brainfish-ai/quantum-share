@@ -16,6 +16,8 @@ type Mode = 'text' | 'file';
 interface Created {
   id: string;
   key: string;
+  /** Proves to the server that this browser holds the key, for emailing the link. */
+  token: string;
   expiresAt: number;
   oneTime: boolean;
   hasPassphrase: boolean;
@@ -79,26 +81,32 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
       setBusy('encrypting');
       const data = mode === 'file' ? await packFile(file!) : encodeText(text);
       const pass = usePassphrase ? passphrase : undefined;
-      const { encrypted, key } = await crypto.encryptClassic(data, pass);
+      const id = await crypto.generateId();
+      const isFile = mode === 'file';
+      const sealed = await crypto.encryptSecret(data, { id, ttl: expiration, oneTime, isFile }, pass);
+      data.fill(0);
       setBusy('uploading');
       const res = await api
         .createSecret(
           {
-            encrypted_data: JSON.parse(encrypted),
+            id,
+            retrieval_token_hash: sealed.tokenHash,
+            encrypted_data: JSON.parse(sealed.encrypted),
             expiration,
             one_time: oneTime,
-            is_file: mode === 'file',
+            is_file: isFile,
           },
           await human.headers(),
         )
         .finally(human.reset);
       onCreated({
         id: res.id,
-        key,
+        key: sealed.key,
+        token: sealed.token,
         expiresAt: res.expires_at,
         oneTime: res.one_time,
         hasPassphrase: !!pass,
-        isFile: mode === 'file',
+        isFile,
       });
     } catch (err) {
       setErrors({ form: err instanceof ApiError ? err.message : 'Encryption failed. Reload the page and try again.' });
@@ -274,7 +282,12 @@ function EmailLink({ created, onSent }: { created: Created; onSent: () => void }
     setError(undefined);
     try {
       await api
-        .emailSecret(created.id, { to: address, ...(withKey ? { key: created.key } : {}) }, await human.headers())
+        .emailSecret(
+          created.id,
+          created.token,
+          { to: address, ...(withKey ? { key: created.key } : {}) },
+          await human.headers(),
+        )
         .finally(human.reset);
       setSent({ to: address, withKey });
       onSent();

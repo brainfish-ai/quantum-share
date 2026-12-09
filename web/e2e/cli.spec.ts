@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { createRequest, createText, openText } from './helpers';
@@ -19,6 +19,27 @@ test.describe('CLI and browser interoperate @desktop-only', () => {
   test('browser creates, CLI opens', async ({ page, baseURL }) => {
     const link = await createText(page, 'from the browser', { passphrase: 'pw' });
     expect(qshare(baseURL!, ['get', link, '-p', 'pw'])).toBe('from the browser');
+  });
+
+  test('secrets stay off the command line: stdin, environment, and a warning otherwise', async ({ page, baseURL }) => {
+    const run = (args: string[], input: string, env: Record<string, string> = {}) =>
+      spawnSync(bin!, ['--server', baseURL!, ...args], { input, encoding: 'utf8', env: { ...process.env, ...env } });
+
+    const created = run(['create'], 'piped in', { QSHARE_PASSPHRASE: 'from env' });
+    expect(created.status).toBe(0);
+    expect(created.stderr).not.toContain('Warning');
+    const link = created.stdout.trim();
+    expect(await openText(page, link, 'from env')).toBe('piped in');
+
+    const again = run(['create', '--keep'], 'twice', { QSHARE_PASSPHRASE: 'pw' }).stdout.trim();
+    const quiet = run(['get'], again, { QSHARE_PASSPHRASE: 'pw' });
+    expect(quiet.stdout.trim()).toBe('twice');
+    expect(quiet.stderr).not.toContain('Warning');
+
+    const loud = run(['get', again, '-p', 'pw'], '');
+    expect(loud.stdout.trim()).toBe('twice');
+    expect(loud.stderr).toContain('a link with its key on the command line');
+    expect(loud.stderr).toContain('a passphrase on the command line');
   });
 
   test('CLI request, browser reply with a file, CLI collect', async ({ page, baseURL }, info) => {

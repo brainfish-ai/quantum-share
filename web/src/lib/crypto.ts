@@ -3,30 +3,66 @@
  * The WASM module is the same Rust code the CLI uses.
  */
 
+/** What the ciphertext of a link secret is bound to. All of it comes back in the metadata. */
+export interface SecretContext {
+  id: string;
+  ttl: number;
+  oneTime: boolean;
+  isFile: boolean;
+}
+
 export type WorkerRequest =
-  | { op: 'encryptClassic'; data: Uint8Array; passphrase?: string }
-  | { op: 'decryptClassic'; encrypted: string; key: string; passphrase?: string }
-  | { op: 'generateKeypair' }
-  | { op: 'encryptPqc'; data: Uint8Array; publicKey: string; passphrase?: string }
+  | { op: 'encryptSecret'; data: Uint8Array; ctx: SecretContext; passphrase?: string }
+  | { op: 'decryptSecret'; encrypted: string; key: string; ctx: SecretContext; passphrase?: string }
+  | { op: 'retrievalToken'; key: string }
+  | { op: 'generateId' }
+  | { op: 'generateRequestKey' }
+  | { op: 'requestKeyInfo'; seed: string }
   | {
-      op: 'decryptPqc';
-      encrypted: string;
-      mlKemSeed: string;
-      x25519Secret: string;
+      op: 'encryptReply';
+      data: Uint8Array;
+      publicKey: string;
+      requestId: string;
+      isFile: boolean;
       passphrase?: string;
     }
-  | { op: 'fingerprint'; publicKey: string };
+  | {
+      op: 'decryptReply';
+      encrypted: string;
+      key: ReplyKey;
+      requestId: string;
+      isFile: boolean;
+      passphrase?: string;
+    }
+  | { op: 'fingerprint'; publicKey: string }
+  | { op: 'formatFingerprint'; fingerprint: string }
+  | { op: 'normalizeFingerprint'; input: string }
+  | { op: 'isLegacyFingerprint'; input: string }
+  | { op: 'replyToken'; fingerprint: string };
 
 export type WorkerResponse =
   | { id: number; ok: true; value: unknown }
   | { id: number; ok: false; error: string };
 
-export interface Keypair {
-  publicKey: string;
-  /** ML-KEM-768 seed, base64url */
-  secretKey: string;
-  x25519Secret: string;
+export interface SealedSecret {
+  /** `EncryptedData` JSON to upload. */
+  encrypted: string;
+  /** The link key. Goes in the fragment and nowhere else. */
+  key: string;
+  token: string;
+  tokenHash: string;
 }
+
+export interface RequestKeyInfo {
+  seed: string;
+  publicKey: string;
+  fingerprint: string;
+  collectToken: string;
+  collectTokenHash: string;
+}
+
+/** The private half of a request: an X-Wing seed, or the two keys of a v1 request. */
+export type ReplyKey = { seed: string } | { ml_kem_seed: string; x25519_secret: string };
 
 let worker: Worker | undefined;
 let nextId = 0;
@@ -59,14 +95,21 @@ function call<T>(req: WorkerRequest): Promise<T> {
 export class CryptoError extends Error {}
 
 export const crypto = {
-  encryptClassic: (data: Uint8Array, passphrase?: string) =>
-    call<{ encrypted: string; key: string }>({ op: 'encryptClassic', data, passphrase }),
-  decryptClassic: (encrypted: string, key: string, passphrase?: string) =>
-    call<Uint8Array>({ op: 'decryptClassic', encrypted, key, passphrase }),
-  generateKeypair: () => call<Keypair>({ op: 'generateKeypair' }),
-  encryptPqc: (data: Uint8Array, publicKey: string, passphrase?: string) =>
-    call<string>({ op: 'encryptPqc', data, publicKey, passphrase }),
-  decryptPqc: (encrypted: string, mlKemSeed: string, x25519Secret: string, passphrase?: string) =>
-    call<Uint8Array>({ op: 'decryptPqc', encrypted, mlKemSeed, x25519Secret, passphrase }),
+  encryptSecret: (data: Uint8Array, ctx: SecretContext, passphrase?: string) =>
+    call<SealedSecret>({ op: 'encryptSecret', data, ctx, passphrase }),
+  decryptSecret: (encrypted: string, key: string, ctx: SecretContext, passphrase?: string) =>
+    call<Uint8Array>({ op: 'decryptSecret', encrypted, key, ctx, passphrase }),
+  retrievalToken: (key: string) => call<string>({ op: 'retrievalToken', key }),
+  generateId: () => call<string>({ op: 'generateId' }),
+  generateRequestKey: () => call<RequestKeyInfo>({ op: 'generateRequestKey' }),
+  requestKeyInfo: (seed: string) => call<RequestKeyInfo>({ op: 'requestKeyInfo', seed }),
+  encryptReply: (data: Uint8Array, publicKey: string, requestId: string, isFile: boolean, passphrase?: string) =>
+    call<string>({ op: 'encryptReply', data, publicKey, requestId, isFile, passphrase }),
+  decryptReply: (encrypted: string, key: ReplyKey, requestId: string, isFile: boolean, passphrase?: string) =>
+    call<Uint8Array>({ op: 'decryptReply', encrypted, key, requestId, isFile, passphrase }),
   fingerprint: (publicKey: string) => call<string>({ op: 'fingerprint', publicKey }),
+  formatFingerprint: (fingerprint: string) => call<string>({ op: 'formatFingerprint', fingerprint }),
+  normalizeFingerprint: (input: string) => call<string>({ op: 'normalizeFingerprint', input }),
+  isLegacyFingerprint: (input: string) => call<boolean>({ op: 'isLegacyFingerprint', input }),
+  replyToken: (fingerprint: string) => call<string>({ op: 'replyToken', fingerprint }),
 };

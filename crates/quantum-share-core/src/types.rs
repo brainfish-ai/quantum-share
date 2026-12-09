@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+/// The first format: no associated data, passphrase key XORed into the link key, and request
+/// mode combining X25519 and ML-KEM-768 with plain HKDF. Only ever decrypted now.
+pub const FORMAT_V1: u8 = 1;
+/// The current format: associated data, HKDF-combined keys and X-Wing for requests.
+pub const FORMAT_V2: u8 = 2;
+
+fn format_v1() -> u8 {
+    FORMAT_V1
+}
+
 /// Encryption mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -8,39 +18,70 @@ pub enum EncryptionMode {
     Pqc,
 }
 
-/// Classic mode encrypted data (symmetric encryption with key in URL fragment)
+/// A secret encrypted under the random key in its link.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClassicEncrypted {
-    pub mode: EncryptionMode,
-    pub ciphertext: String, // base64
-    pub nonce: String,      // base64
+    /// Format version. Envelopes from before versioning have none and are v1.
+    #[serde(default = "format_v1")]
+    pub v: u8,
+    pub ciphertext: String, // base64url
+    pub nonce: String,      // base64url
     pub algorithm: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub salt: Option<String>, // base64 - for passphrase-based encryption
+    /// Argon2id salt, when a passphrase is also needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
 }
 
-/// PQC mode encrypted data (ML-KEM-768 hybrid encryption)
+/// A reply encrypted to a request's public key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PqcEncrypted {
-    pub mode: EncryptionMode,
-    pub ciphertext: String,              // base64
-    pub nonce: String,                   // base64
-    pub ml_kem_ciphertext: String,       // base64 - ML-KEM-768 encapsulated key
-    pub ephemeral_x25519_public: String, // base64 - X25519 public key
+    #[serde(default = "format_v1")]
+    pub v: u8,
+    pub ciphertext: String, // base64url
+    pub nonce: String,      // base64url
+    /// v2: the X-Wing ciphertext, ML-KEM-768 (1088 bytes) then X25519 (32 bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kem_ciphertext: Option<String>,
+    /// v1: the ML-KEM-768 ciphertext.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ml_kem_ciphertext: Option<String>,
+    /// v1: the sender's ephemeral X25519 public key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ephemeral_x25519_public: Option<String>,
     pub algorithm: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub salt: Option<String>, // base64 - for passphrase-based encryption
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
 }
 
-/// Union type for encrypted data
-///
-/// `Pqc` must stay first: untagged deserialization tries variants in order and ignores
-/// unknown fields, so PQC JSON would otherwise match `Classic` and drop its KEM fields.
+/// Either kind of envelope, told apart by its `mode` field.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "mode", rename_all = "lowercase")]
 pub enum EncryptedData {
-    Pqc(PqcEncrypted),
     Classic(ClassicEncrypted),
+    Pqc(PqcEncrypted),
+}
+
+impl EncryptedData {
+    pub fn mode(&self) -> EncryptionMode {
+        match self {
+            EncryptedData::Classic(_) => EncryptionMode::Classic,
+            EncryptedData::Pqc(_) => EncryptionMode::Pqc,
+        }
+    }
+
+    pub fn version(&self) -> u8 {
+        match self {
+            EncryptedData::Classic(c) => c.v,
+            EncryptedData::Pqc(p) => p.v,
+        }
+    }
+
+    pub fn has_passphrase(&self) -> bool {
+        match self {
+            EncryptedData::Classic(c) => c.salt.is_some(),
+            EncryptedData::Pqc(p) => p.salt.is_some(),
+        }
+    }
 }
 
 /// Secret metadata
@@ -55,13 +96,17 @@ pub struct SecretMetadata {
     pub file_name: Option<String>,
     pub file_size: Option<usize>,
     pub created_at: i64,
+    /// Hash of the retrieval token. Secrets stored before tokens existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieval_token_hash: Option<String>,
 }
 
 /// Recipient request for PQC mode
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecipientRequest {
     pub request_id: String,
-    pub public_key: String, // base64 encoded hybrid public key (X25519 || ML-KEM-768)
+    /// v2: X-Wing encapsulation key (ML-KEM-768 then X25519). v1: X25519 then ML-KEM-768.
+    pub public_key: String,
     pub created_at: i64,
     pub expires_at: i64,
 }

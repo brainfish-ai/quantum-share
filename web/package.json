@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
-    "brand": "node scripts/render-brand.mjs"
+    "brand": "node scripts/render-brand.mjs",
+    "manifest": "node scripts/manifest.mjs dist",
+    "check:integrity": "node scripts/check-integrity.mjs dist"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
