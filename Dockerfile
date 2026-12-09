@@ -24,9 +24,8 @@ RUN mkdir -p crates/quantum-share-core/src crates/quantum-share-api/src crates/q
     cargo build --release -p quantum-share-api && \
     rm -rf crates/*/src
 
-# Copy source code
-COPY crates/quantum-share-core/src crates/quantum-share-core/src
-COPY crates/quantum-share-api/src crates/quantum-share-api/src
+# Copy all source code (workspace members are needed for cargo build)
+COPY crates/ crates/
 
 # Build release binary
 RUN cargo build --release -p quantum-share-api
