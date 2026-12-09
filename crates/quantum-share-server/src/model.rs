@@ -119,4 +119,6 @@ pub struct ConfigResponse {
     pub email: bool,
     pub turnstile_site_key: Option<String>,
     pub max_body_bytes: usize,
+    /// Where this server's links point, from `PUBLIC_URL`.
+    pub public_url: Option<String>,
 }

@@ -465,6 +465,7 @@ async fn email_is_unavailable_without_config() {
     let app = router(MemoryBackend::default(), Config::default());
     let (_, config) = call(&app, "GET", "/api/config", None).await;
     assert_eq!(config["email"], false);
+    assert_eq!(config["public_url"], serde_json::Value::Null);
     let (_, created) = call(
         &app,
         "POST",
@@ -501,6 +502,10 @@ async fn emailed_link_has_no_key_unless_asked() {
     let app = router(backend.clone(), email_config());
     let (_, config) = call(&app, "GET", "/api/config", None).await;
     assert_eq!(config["email"], true);
+    assert_eq!(
+        config["public_url"],
+        email_config().public_url.unwrap().as_str()
+    );
     let (_, created) = call(
         &app,
         "POST",

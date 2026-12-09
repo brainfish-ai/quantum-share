@@ -101,15 +101,17 @@ Content Security Policy the app is tested under.
 | `RATE_LIMIT_EMAIL_PER_MINUTE` | API | `10` per IP; `0` turns it off |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | API | unset. Both turn on Turnstile; self-hosted, also add `https://challenges.cloudflare.com` to `script-src` and `frame-src` in nginx.conf. |
 | `QS_API_URL` | `vite dev` / `vite preview` proxy | `http://localhost:3000` |
-| `QSHARE_SERVER` | CLI | `http://localhost:3000` |
+| `QSHARE_SERVER` | CLI | `https://share.brainfish.ai` |
 
 ## CLI
 
 Download `qshare` for Linux, macOS or Windows from the
-[latest release](https://github.com/brainfish-ai/quantum-share/releases/latest), or build it:
+[latest release](https://github.com/brainfish-ai/quantum-share/releases/latest) and check it against
+`SHA256SUMS` (see [Checking a download](docs/releasing.md#checking-a-download)), or build it:
 
 ```bash
-cargo install --path crates/quantum-share-cli
+cargo install --locked --git https://github.com/brainfish-ai/quantum-share quantum-share-cli
+cargo install --locked --path crates/quantum-share-cli   # from a checkout
 ```
 
 ```bash
@@ -117,14 +119,15 @@ qshare create "db password: hunter2"          # prints a link; opens once, delet
 qshare create --file id_ed25519 -e 1d -p "pw"  # a file, 1 day, passphrase required
 qshare create --keep -e 1w "wifi: guest/guest" # can be opened until it expires
 qshare create --separate-key "token"           # link and key on separate lines
-qshare get "https://share.example.com/s/ID#KEY"
+qshare get "https://share.brainfish.ai/s/ID#KEY"
 
 qshare request                                 # prints a request link, writes qshare-request.json
-qshare reply "https://share.example.com/r/ID#FINGERPRINT" "the secret"
+qshare reply "https://share.brainfish.ai/r/ID#FINGERPRINT" "the secret"
 qshare collect                                 # reads the reply, which the server then deletes
 ```
 
-Point it at a server with `--server` or `QSHARE_SERVER`. Links and key files work in both the CLI and the
+It uses https://share.brainfish.ai unless you point it at another server with `--server` or
+`QSHARE_SERVER` (for local development, `http://localhost:3000`). Links and key files work in both the CLI and the
 browser.
 
 ## API

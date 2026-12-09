@@ -335,6 +335,7 @@ async fn app_config<B: Backend>(State(st): State<AppState<B>>) -> Json<ConfigRes
         email: st.config.email.is_some(),
         turnstile_site_key: st.config.turnstile.as_ref().map(|t| t.site_key.clone()),
         max_body_bytes: MAX_BODY_BYTES,
+        public_url: st.config.public_url.clone(),
     })
 }
 
