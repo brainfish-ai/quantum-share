@@ -1,10 +1,12 @@
+mod client;
+mod keys;
+mod mcp;
+
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use quantum_share_core::{
-    self as core, types::*, utils::*, LegacyRequestKey, ReplyContext, ReplyKey, RequestKey,
-    SecretContext,
-};
-use serde::{Deserialize, Serialize};
+use client::{safe_file_name, unpack_file, Api, Collecting};
+use keys::KeyFile;
+use quantum_share_core::types::MAX_PLAINTEXT_BYTES;
 use std::fs;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -145,67 +147,15 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-}
 
-fn format_v1() -> u8 {
-    FORMAT_V1
-}
-
-/// Private half of a request. The web app saves the same format.
-///
-/// v2 holds the X-Wing seed; the collect token derives from it. v1 files hold the two private
-/// keys and the token the server issued.
-#[derive(Serialize, Deserialize)]
-struct KeyFile {
-    #[serde(default = "format_v1")]
-    v: u8,
-    server: String,
-    id: String,
-    public_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    seed: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    token: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ml_kem_seed: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    x25519_secret: Option<String>,
-    expires_at: i64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct FileHeader {
-    name: String,
-    #[serde(rename = "type", default)]
-    mime: String,
-}
-
-/// File plaintext: 4-byte big-endian header length, JSON header, file bytes.
-fn pack_file(path: &Path) -> Result<Vec<u8>> {
-    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file")
-        .to_string();
-    let header = serde_json::to_vec(&FileHeader {
-        name,
-        mime: String::new(),
-    })?;
-    let mut out = Vec::with_capacity(4 + header.len() + bytes.len());
-    out.extend_from_slice(&(header.len() as u32).to_be_bytes());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(&bytes);
-    Ok(out)
-}
-
-fn unpack_file(data: &[u8]) -> Result<(FileHeader, &[u8])> {
-    if data.len() < 4 {
-        bail!("file data is truncated");
-    }
-    let len = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
-    let header = data.get(4..4 + len).context("file header is truncated")?;
-    Ok((serde_json::from_slice(header)?, &data[4 + len..]))
+    /// Run an MCP server on stdin and stdout, so AI agents can share and open secrets. Encryption
+    /// stays on this machine; see docs/mcp.md.
+    Mcp {
+        /// Where request keys and received files are kept. Defaults to the platform's data
+        /// directory, such as ~/.local/share/qshare.
+        #[arg(long, env = "QSHARE_DATA_DIR")]
+        data_dir: Option<PathBuf>,
+    },
 }
 
 fn warn_argv(what: &str) {
@@ -217,7 +167,17 @@ fn warn_argv(what: &str) {
 
 fn read_input(text: Option<String>, file: Option<&Path>) -> Result<(Zeroizing<Vec<u8>>, bool)> {
     if let Some(path) = file {
-        return Ok((Zeroizing::new(pack_file(path)?), true));
+        let size = fs::metadata(path)
+            .with_context(|| format!("cannot read {}", path.display()))?
+            .len();
+        if size > MAX_PLAINTEXT_BYTES as u64 {
+            client::check_size(size as usize)?;
+        }
+        let bytes = Zeroizing::new(
+            fs::read(path).with_context(|| format!("cannot read {}", path.display()))?,
+        );
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+        return Ok((Zeroizing::new(client::pack_file(name, &bytes)?), true));
     }
     match text {
         Some(t) => {
@@ -293,8 +253,7 @@ fn write_output(data: &[u8], is_file: bool, output: Option<PathBuf>) -> Result<(
             Some(p) => p,
             None => {
                 // Keep only the final component so a crafted name cannot escape the cwd.
-                let name = Path::new(&header.name)
-                    .file_name()
+                let name = safe_file_name(&header.name)
                     .context("file has no usable name; pass --output")?;
                 let p = PathBuf::from(name);
                 if p.exists() {
@@ -315,22 +274,6 @@ fn write_output(data: &[u8], is_file: bool, output: Option<PathBuf>) -> Result<(
         }
     }
     Ok(())
-}
-
-/// Splits `https://host/s/ID#FRAGMENT` (or a bare ID) into ID and fragment.
-fn parse_link(link: &str) -> (String, Option<String>) {
-    let (path, fragment) = match link.split_once('#') {
-        Some((p, f)) if !f.is_empty() => (p, Some(f.to_string())),
-        Some((p, _)) => (p, None),
-        None => (link, None),
-    };
-    let id = path
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .to_string();
-    (id, fragment)
 }
 
 /// The link to open: from the argument (with a warning when it carries a key), stdin, or a
@@ -354,70 +297,6 @@ fn read_link(arg: Option<String>) -> Result<Zeroizing<String>> {
     Ok(link)
 }
 
-/// The lifetime the sender chose, as the recipient binds it: `expires_at - created_at`.
-fn ttl_of(metadata: &serde_json::Value) -> Result<u32> {
-    let expires = metadata["expires_at"].as_i64().context("no expiry")?;
-    let created = metadata["created_at"]
-        .as_i64()
-        .context("no creation time")?;
-    u32::try_from(expires - created).context("bad lifetime")
-}
-
-struct Api {
-    base: String,
-    http: reqwest::blocking::Client,
-}
-
-impl Api {
-    fn new(server: &str) -> Self {
-        Self {
-            base: server.trim_end_matches('/').to_string(),
-            http: reqwest::blocking::Client::new(),
-        }
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base, path)
-    }
-
-    fn check(resp: reqwest::blocking::Response) -> Result<reqwest::blocking::Response> {
-        let status = resp.status();
-        if status.is_success() {
-            return Ok(resp);
-        }
-        let body: serde_json::Value = resp.json().unwrap_or_default();
-        let message = body["message"].as_str().unwrap_or("request failed");
-        bail!("{message} (HTTP {})", status.as_u16())
-    }
-
-    fn get(&self, path: &str, token: Option<&str>) -> Result<serde_json::Value> {
-        let mut req = self.http.get(self.url(path));
-        if let Some(t) = token {
-            req = req.bearer_auth(t);
-        }
-        let resp = req
-            .send()
-            .with_context(|| format!("cannot reach {}", self.base))?;
-        Ok(Self::check(resp)?.json()?)
-    }
-
-    fn post<T: Serialize>(
-        &self,
-        path: &str,
-        body: &T,
-        token: Option<&str>,
-    ) -> Result<reqwest::blocking::Response> {
-        let mut req = self.http.post(self.url(path)).json(body);
-        if let Some(t) = token {
-            req = req.bearer_auth(t);
-        }
-        let resp = req
-            .send()
-            .with_context(|| format!("cannot reach {}", self.base))?;
-        Self::check(resp)
-    }
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let api = Api::new(&cli.server);
@@ -433,32 +312,19 @@ fn main() -> Result<()> {
         } => {
             let passphrase = passphrase.for_encrypting()?;
             let (data, is_file) = read_input(text, file.as_deref())?;
-            let id = generate_id()?;
-            let ctx = SecretContext {
-                id: &id,
-                ttl_seconds: expires.seconds(),
-                one_time: !keep,
+            let shared = client::share(
+                &api,
+                &data,
                 is_file,
-            };
-            let sealed = core::encrypt_secret(&data, &ctx, passphrase.as_deref().map(|p| &**p))?;
-            api.post(
-                "/api/secrets",
-                &serde_json::json!({
-                    "id": id,
-                    "retrieval_token_hash": sealed.retrieval_token_hash,
-                    "encrypted_data": EncryptedData::Classic(sealed.encrypted),
-                    "expiration": expires.seconds(),
-                    "one_time": !keep,
-                    "is_file": is_file,
-                }),
-                None,
+                expires.seconds(),
+                !keep,
+                passphrase.as_deref().map(|p| &**p),
             )?;
-            let key = Zeroizing::new(bytes_to_base64(sealed.link_key.as_ref()));
             if separate_key {
-                println!("{}", api.url(&format!("/s/{id}")));
-                println!("{}", *key);
+                println!("{}", shared.bare_link(&api));
+                println!("{}", *shared.key);
             } else {
-                println!("{}", api.url(&format!("/s/{id}#{}", *key)));
+                println!("{}", *shared.link(&api));
             }
         }
 
@@ -469,7 +335,7 @@ fn main() -> Result<()> {
             output,
         } => {
             let link = read_link(link)?;
-            let (id, fragment) = parse_link(&link);
+            let (id, fragment) = client::parse_link(&link);
             if key.is_some() {
                 warn_argv("a key");
             }
@@ -478,43 +344,11 @@ fn main() -> Result<()> {
                 .or_else(|| std::env::var("QSHARE_KEY").ok().filter(|k| !k.is_empty()))
                 .map(Zeroizing::new)
                 .context("the link has no key after '#'; set QSHARE_KEY or pass --key")?;
-            let key = base64_to_array::<32>(&key).context("the key must be 32 bytes")?;
-            let token = core::retrieval_token(&key);
-
-            let status = api.get(&format!("/api/secrets/{id}"), Some(&token))?;
-            let passphrase =
-                passphrase.for_decrypting(status["has_passphrase"].as_bool() == Some(true))?;
-
-            let stored: serde_json::Value = api
-                .post(
-                    &format!("/api/secrets/{id}/open"),
-                    &serde_json::json!({}),
-                    Some(&token),
-                )?
-                .json()?;
-            let EncryptedData::Classic(encrypted) =
-                serde_json::from_value(stored["encrypted_data"].clone())?
-            else {
-                bail!("this secret was encrypted to a request key; use `collect`");
-            };
-            let meta = &stored["metadata"];
-            let is_file = meta["is_file"].as_bool().unwrap_or(false);
-            let one_time = meta["one_time"].as_bool().unwrap_or(true);
-            let ctx = SecretContext {
-                id: &id,
-                ttl_seconds: ttl_of(meta)?,
-                one_time,
-                is_file,
-            };
-            let data = core::decrypt_secret(
-                &encrypted,
-                &key,
-                &ctx,
-                passphrase.as_deref().map(|p| &**p),
-            )
-            .context("wrong key or passphrase, or the server changed the secret's details")?;
-            write_output(&data, is_file, output)?;
-            if one_time {
+            let opening = client::start_open(&api, &id, &key)?;
+            let passphrase = passphrase.for_decrypting(opening.status.has_passphrase)?;
+            let opened = client::finish_open(&api, opening, passphrase.as_deref().map(|p| &**p))?;
+            write_output(&opened.data, opened.is_file, output)?;
+            if opened.burned {
                 eprintln!("This secret is now deleted from the server.");
             }
         }
@@ -526,43 +360,10 @@ fn main() -> Result<()> {
                     keys.display()
                 );
             }
-            let key = RequestKey::generate()?;
-            let public_key = bytes_to_base64(&key.public_key());
-            let resp: serde_json::Value = api
-                .post(
-                    "/api/requests",
-                    &serde_json::json!({
-                        "v": FORMAT_V2,
-                        "public_key": public_key,
-                        "collect_token_hash": core::token_hash(&key.collect_token())?,
-                        "expiration": expires.seconds(),
-                    }),
-                    None,
-                )?
-                .json()?;
-            let id = resp["id"]
-                .as_str()
-                .context("server sent no id")?
-                .to_string();
-            let seed = Zeroizing::new(bytes_to_base64(key.seed()));
-            let key_file = KeyFile {
-                v: FORMAT_V2,
-                server: api.base.clone(),
-                id: id.clone(),
-                seed: Some(seed.to_string()),
-                token: None,
-                ml_kem_seed: None,
-                x25519_secret: None,
-                expires_at: resp["expires_at"].as_i64().unwrap_or_default(),
-                public_key,
-            };
-            write_private(
-                &keys,
-                &Zeroizing::new(serde_json::to_vec_pretty(&key_file)?),
-            )?;
-            let fp = core::fingerprint(&key.public_key());
-            println!("{}", api.url(&format!("/r/{id}#{fp}")));
-            eprintln!("Fingerprint: {}", core::format_fingerprint(&fp));
+            let request = client::create_request(&api, expires.seconds())?;
+            request.key_file.write_new(&keys)?;
+            println!("{}", request.link);
+            eprintln!("Fingerprint: {}", request.fingerprint);
             eprintln!(
                 "Private key saved to {}. Run `qshare collect --keys {}` after they reply.",
                 keys.display(),
@@ -576,39 +377,15 @@ fn main() -> Result<()> {
             file,
             passphrase,
         } => {
-            let (id, fragment) = parse_link(&link);
-            let fragment =
-                fragment.context("the link has no fingerprint after '#'; ask for the full link")?;
-            if core::is_legacy_fingerprint(&fragment) {
-                bail!("this request link is from an older version of Quantum Share; ask for a new link");
-            }
-            let fingerprint = core::normalize_fingerprint(&fragment)
-                .context("the link's fingerprint is damaged; ask for the full link")?;
-            let token = core::reply_token(&fingerprint)?;
-            let req = api.get(&format!("/api/requests/{id}"), Some(&token))?;
-            if req["fulfilled"].as_bool() == Some(true) {
-                bail!("this request already has a reply");
-            }
-            let pk_b64 = req["public_key"].as_str().context("server sent no key")?;
-            let pk_bytes = base64_to_bytes(pk_b64)?;
-            if core::fingerprint(&pk_bytes) != fingerprint {
-                bail!("the server's key does not match the link; do not send anything");
-            }
+            let request = client::verify_request(&api, &link)?;
             let passphrase = passphrase.for_encrypting()?;
             let (data, is_file) = read_input(text, file.as_deref())?;
-            let ctx = ReplyContext {
-                request_id: &id,
+            client::send_reply(
+                &api,
+                &request,
+                &data,
                 is_file,
-            };
-            let encrypted =
-                core::encrypt_reply(&data, &pk_bytes, &ctx, passphrase.as_deref().map(|p| &**p))?;
-            api.post(
-                &format!("/api/requests/{id}/reply"),
-                &serde_json::json!({
-                    "encrypted_data": EncryptedData::Pqc(encrypted),
-                    "is_file": is_file,
-                }),
-                Some(&token),
+                passphrase.as_deref().map(|p| &**p),
             )?;
             eprintln!("Sent. Only the holder of the request's private key can open it.");
         }
@@ -618,68 +395,15 @@ fn main() -> Result<()> {
             passphrase,
             output,
         } => {
-            let raw = Zeroizing::new(
-                fs::read(&keys).with_context(|| format!("cannot read {}", keys.display()))?,
-            );
-            let key_file: KeyFile =
-                serde_json::from_slice(&raw).context("not a Quantum Share key file")?;
-            let (xwing, legacy, token) = match key_file.v {
-                FORMAT_V2 => {
-                    let key = RequestKey::from_base64(
-                        key_file
-                            .seed
-                            .as_deref()
-                            .context("the key file has no seed")?,
-                    )?;
-                    let token = key.collect_token();
-                    (Some(key), None, token)
-                }
-                _ => {
-                    let key = LegacyRequestKey::from_base64(
-                        key_file.ml_kem_seed.as_deref().context("bad key file")?,
-                        key_file.x25519_secret.as_deref().context("bad key file")?,
-                    )?;
-                    let token = key_file.token.clone().context("bad key file")?;
-                    (None, Some(key), token)
-                }
-            };
-            let api = Api::new(&key_file.server);
-            let status = api.get(&format!("/api/requests/{}", key_file.id), Some(&token))?;
-            if status["fulfilled"].as_bool() != Some(true) {
+            let key_file = KeyFile::read(&keys)?;
+            let collecting = Collecting::new(&key_file)?;
+            let status = collecting.status()?;
+            if !status.fulfilled {
                 bail!("nobody has replied to this request yet");
             }
-            let passphrase =
-                passphrase.for_decrypting(status["has_passphrase"].as_bool() == Some(true))?;
-            let reply: serde_json::Value = api
-                .post(
-                    &format!("/api/requests/{}/collect", key_file.id),
-                    &serde_json::json!({}),
-                    Some(&token),
-                )?
-                .json()?;
-            let EncryptedData::Pqc(encrypted) =
-                serde_json::from_value(reply["encrypted_data"].clone())?
-            else {
-                bail!("the reply is not encrypted to a request key");
-            };
-            let is_file = reply["is_file"].as_bool().unwrap_or(false);
-            let ctx = ReplyContext {
-                request_id: &key_file.id,
-                is_file,
-            };
-            let reply_key = match (&xwing, &legacy) {
-                (Some(k), _) => ReplyKey::XWing(k),
-                (_, Some(k)) => ReplyKey::Legacy(k),
-                _ => unreachable!(),
-            };
-            let data = core::decrypt_reply(
-                &encrypted,
-                reply_key,
-                &ctx,
-                passphrase.as_deref().map(|p| &**p),
-            )
-            .context("cannot decrypt; wrong key file or passphrase")?;
-            write_output(&data, is_file, output)?;
+            let passphrase = passphrase.for_decrypting(status.has_passphrase)?;
+            let opened = collecting.collect(passphrase.as_deref().map(|p| &**p))?;
+            write_output(&opened.data, opened.is_file, output)?;
             eprintln!("The reply is now deleted from the server.");
             if fs::remove_file(&keys).is_ok() {
                 eprintln!(
@@ -688,82 +412,14 @@ fn main() -> Result<()> {
                 );
             }
         }
+
+        Commands::Mcp { data_dir } => {
+            let data_dir = data_dir
+                .or_else(keys::default_data_dir)
+                .context("no data directory; set QSHARE_DATA_DIR or pass --data-dir")?;
+            mcp::run(api, data_dir)?;
+        }
     }
 
     Ok(())
-}
-
-#[cfg(unix)]
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .with_context(|| format!("cannot create {}", path.display()))?;
-    f.write_all(data)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    fs::write(path, data).with_context(|| format!("cannot create {}", path.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_links() {
-        assert_eq!(
-            parse_link("https://x.test/s/abc#k3y"),
-            ("abc".into(), Some("k3y".into()))
-        );
-        assert_eq!(parse_link("https://x.test/s/abc"), ("abc".into(), None));
-        assert_eq!(parse_link("https://x.test/s/abc/#"), ("abc".into(), None));
-        assert_eq!(parse_link("abc"), ("abc".into(), None));
-    }
-
-    #[test]
-    fn file_envelope_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("qshare-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("notes.txt");
-        fs::write(&path, b"hello").unwrap();
-        let packed = pack_file(&path).unwrap();
-        let (header, bytes) = unpack_file(&packed).unwrap();
-        assert_eq!(header.name, "notes.txt");
-        assert_eq!(bytes, b"hello");
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn rejects_truncated_envelope() {
-        assert!(unpack_file(&[0, 0]).is_err());
-        assert!(unpack_file(&[0, 0, 0, 9, b'{']).is_err());
-    }
-
-    #[test]
-    fn reads_both_key_file_versions() {
-        let v1: KeyFile = serde_json::from_str(
-            r#"{"server":"s","id":"i","token":"t","public_key":"p","ml_kem_seed":"m","x25519_secret":"x","expires_at":1}"#,
-        )
-        .unwrap();
-        assert_eq!(v1.v, FORMAT_V1);
-        let v2: KeyFile = serde_json::from_str(
-            r#"{"v":2,"server":"s","id":"i","public_key":"p","seed":"k","expires_at":1}"#,
-        )
-        .unwrap();
-        assert_eq!(v2.seed.as_deref(), Some("k"));
-        assert!(v2.token.is_none());
-    }
-
-    #[test]
-    fn lifetime_comes_from_metadata() {
-        let meta = serde_json::json!({ "created_at": 100, "expires_at": 3700 });
-        assert_eq!(ttl_of(&meta).unwrap(), 3600);
-        assert!(ttl_of(&serde_json::json!({ "created_at": 5, "expires_at": 1 })).is_err());
-    }
 }
