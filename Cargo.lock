@@ -1473,8 +1473,10 @@ dependencies = [
  "quantum-share-core",
  "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",
+ "x25519-dalek",
 ]
 
 [[package]]

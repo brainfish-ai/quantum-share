@@ -6,6 +6,9 @@ authors.workspace = true
 license.workspace = true
 description = "WebAssembly bindings for Quantum Share cryptography"
 
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--enable-bulk-memory"]
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
@@ -13,8 +16,10 @@ crate-type = ["cdylib", "rlib"]
 quantum-share-core = { path = "../quantum-share-core" }
 wasm-bindgen = "0.2"
 serde = { workspace = true }
+serde_json = { workspace = true }
 serde-wasm-bindgen = "0.6"
 getrandom = { workspace = true }
+x25519-dalek = { workspace = true }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3"
