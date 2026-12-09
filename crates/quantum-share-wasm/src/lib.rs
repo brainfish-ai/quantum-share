@@ -171,6 +171,14 @@ pub fn decrypt_pqc_wasm(
     Ok(decrypted.to_vec())
 }
 
+/// Short fingerprint of a base64url hybrid public key (16 hex digits)
+#[wasm_bindgen(js_name = publicKeyFingerprint)]
+pub fn public_key_fingerprint_wasm(public_key_b64: &str) -> Result<String, JsValue> {
+    let bytes = utils::base64_to_bytes(public_key_b64)
+        .map_err(|e| JsValue::from_str(&format!("Invalid public key: {}", e)))?;
+    Ok(utils::public_key_fingerprint(&bytes))
+}
+
 /// Generate a random ID
 #[wasm_bindgen(js_name = generateId)]
 pub fn generate_id_wasm() -> Result<String, JsValue> {

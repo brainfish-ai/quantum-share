@@ -167,3 +167,16 @@ fn test_serialization_pqc() {
     assert_eq!(encrypted.ciphertext, deserialized.ciphertext);
     assert_eq!(encrypted.ml_kem_ciphertext, deserialized.ml_kem_ciphertext);
 }
+
+#[test]
+fn test_public_key_fingerprint() {
+    // SHA3-256("") = a7ffc6f8bf1ed766...
+    assert_eq!(public_key_fingerprint(b""), "a7ffc6f8bf1ed766");
+
+    let (a, _) = generate_hybrid_keypair().unwrap();
+    let (b, _) = generate_hybrid_keypair().unwrap();
+    let fa = public_key_fingerprint(&a.to_bytes());
+    assert_eq!(fa.len(), 16);
+    assert_eq!(fa, public_key_fingerprint(&a.to_bytes()));
+    assert_ne!(fa, public_key_fingerprint(&b.to_bytes()));
+}

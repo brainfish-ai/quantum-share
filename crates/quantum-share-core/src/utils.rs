@@ -62,6 +62,19 @@ pub fn xor_keys(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
     result
 }
 
+/// Short fingerprint of a public key: the first 8 bytes of SHA3-256, as 16 lowercase hex digits.
+///
+/// Request links carry it in the URL fragment so the sender can detect a public key
+/// that was swapped on the server.
+pub fn public_key_fingerprint(public_key: &[u8]) -> String {
+    use sha3::{Digest, Sha3_256};
+
+    Sha3_256::digest(public_key)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// Securely combine two keys using HKDF
 pub fn combine_keys(key1: &[u8], key2: &[u8]) -> Result<[u8; 32]> {
     use hkdf::Hkdf;
