@@ -20,12 +20,14 @@ interface Cube {
   orbit: number;
   /** Radius of the electron on the orbit, or 0 for none. */
   electron: number;
+  /** Colour of the outer edges. Light on dark backgrounds, where the ink outline would vanish. */
+  edge?: string;
 }
 
 const n = (v: number) => Number(v.toFixed(2));
 const pts = (p: Point[]) => p.map(([x, y]) => `${n(x)},${n(y)}`).join(' ');
 
-function cube({ r, outline, lattice, cells = 4, orbit, electron }: Cube, cx = 32, cy = 32): string {
+function cube({ r, outline, lattice, cells = 4, orbit, electron, edge = INK }: Cube, cx = 32, cy = 32): string {
   const w = Math.cos(Math.PI / 6) * r;
   const h = r / 2;
   const top: Point = [cx, cy - r];
@@ -77,7 +79,7 @@ function cube({ r, outline, lattice, cells = 4, orbit, electron }: Cube, cx = 32
   }
 
   const edges = `M${pts([top, ur, lr, bottom, ll, ul]).replaceAll(' ', ' L')}Z M${pts([ul, mid, ur]).replaceAll(' ', ' L')} M${pts([mid, bottom]).replaceAll(' ', ' L')}`;
-  out.push(`<path d="${edges}" stroke="${INK}" stroke-width="${outline}" stroke-linejoin="round" stroke-linecap="round"/>`);
+  out.push(`<path d="${edges}" stroke="${edge}" stroke-width="${outline}" stroke-linejoin="round" stroke-linecap="round"/>`);
   return out.join('\n  ');
 }
 
@@ -91,6 +93,13 @@ const svg = (comment: string, body: string, tile = false) =>
 /** The header, the share image and large icons. */
 export const quantumMark = () =>
   svg('Quantum Share: an isometric lattice cube.', cube({ r: 29.5, outline: 3, lattice: 0.8, orbit: 1.7, electron: 2.3 }));
+
+/** The header mark for dark backgrounds, such as the README in GitHub's dark theme. */
+export const quantumMarkDark = () =>
+  svg(
+    'Quantum Share: an isometric lattice cube, for dark backgrounds.',
+    cube({ r: 29.5, outline: 3, lattice: 0.8, orbit: 1.7, electron: 2.3, edge: '#E5E5E5' }),
+  );
 
 /** Tabs and icons up to 48px: no lattice or electron, and a heavier outline, so it reads at 16px. */
 export const smallMark = () =>

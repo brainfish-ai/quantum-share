@@ -1,4 +1,4 @@
-// Writes the SVG marks in public/ from scripts/brand/marks.ts, then renders the PNG and ICO brand
+// Writes the SVG marks in public/ and docs/assets/ from scripts/brand/marks.ts, then renders the PNG and ICO brand
 // assets from them and the React scene. Run with `npm run brand` after changing marks.ts or
 // components/IsoScene.tsx, and commit the results.
 import { createServer } from 'vite';
@@ -48,15 +48,17 @@ function ico(images) {
   return Buffer.concat([header, ...images.map((i) => i.png)]);
 }
 
-function save(file, data) {
-  writeFileSync(`${root}/public/${file}`, data);
-  console.log(`public/${file}`);
+function save(file, data, dir = 'public') {
+  writeFileSync(`${root}/${dir}/${file}`, data);
+  console.log(`${dir}/${file}`);
 }
 
 try {
   const marks = await server.ssrLoadModule('/scripts/brand/marks.ts');
   save('quantum-mark.svg', marks.quantumMark());
   save('favicon.svg', marks.smallMark());
+  save('logo.svg', marks.quantumMark(), '../docs/assets');
+  save('logo-dark.svg', marks.quantumMarkDark(), '../docs/assets');
 
   const icoImages = [];
   for (const size of [16, 32, 48]) icoImages.push({ size, png: await render({ view: 'icon', size, transparent: true }) });
