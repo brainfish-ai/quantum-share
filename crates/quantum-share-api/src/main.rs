@@ -81,6 +81,8 @@ struct GetRequestResponse {
     public_key: String,
     expires_at: i64,
     fulfilled: bool,
+    /// Whether the reply needs a passphrase. False until fulfilled.
+    has_passphrase: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +96,7 @@ struct ReplyRequest {
 struct StoredReply {
     encrypted_data: EncryptedData,
     is_file: bool,
+    has_passphrase: bool,
     created_at: i64,
 }
 
@@ -394,11 +397,13 @@ async fn get_request(
     Path(id): Path<String>,
 ) -> Result<Json<GetRequestResponse>, AppError> {
     let stored = load_request(&state, &id).await?;
-    let fulfilled: bool = state.redis.exists(reply_key(&id)).await?;
+    let reply: Option<String> = state.redis.get(reply_key(&id)).await?;
+    let reply: Option<StoredReply> = reply.map(|r| serde_json::from_str(&r)).transpose()?;
     Ok(Json(GetRequestResponse {
         public_key: stored.request.public_key,
         expires_at: stored.request.expires_at,
-        fulfilled,
+        fulfilled: reply.is_some(),
+        has_passphrase: reply.is_some_and(|r| r.has_passphrase),
     }))
 }
 
@@ -408,12 +413,13 @@ async fn reply_to_request(
     Json(payload): Json<ReplyRequest>,
 ) -> Result<StatusCode, AppError> {
     let stored = load_request(&state, &id).await?;
-    if !matches!(payload.encrypted_data, EncryptedData::Pqc(_)) {
+    let EncryptedData::Pqc(pqc) = &payload.encrypted_data else {
         return Err(AppError::BadRequest(
             "invalid_payload",
             "replies must be encrypted to the request's public key".into(),
         ));
-    }
+    };
+    let has_passphrase = pqc.salt.is_some();
 
     let ttl = stored.request.expires_at - now();
     if ttl <= 0 {
@@ -423,6 +429,7 @@ async fn reply_to_request(
     let reply = StoredReply {
         encrypted_data: payload.encrypted_data,
         is_file: payload.is_file,
+        has_passphrase,
         created_at: now(),
     };
     let set: Option<String> = state

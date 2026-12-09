@@ -9,8 +9,3 @@ ignore = [
     # "x-only multiplication used in x25519-dalek is unaffected"
     "RUSTSEC-2026-0620",
 ]
-
-# Unmaintained crates are warnings
-ignore-warning = [
-    "RUSTSEC-2026-0543",  # chrono unmaintained - transitive dependency via fred (Redis client)
-]

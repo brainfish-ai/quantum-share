@@ -33,11 +33,14 @@ pub struct PqcEncrypted {
 }
 
 /// Union type for encrypted data
+///
+/// `Pqc` must stay first: untagged deserialization tries variants in order and ignores
+/// unknown fields, so PQC JSON would otherwise match `Classic` and drop its KEM fields.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum EncryptedData {
-    Classic(ClassicEncrypted),
     Pqc(PqcEncrypted),
+    Classic(ClassicEncrypted),
 }
 
 /// Secret metadata

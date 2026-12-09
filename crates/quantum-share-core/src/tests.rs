@@ -180,3 +180,20 @@ fn test_public_key_fingerprint() {
     assert_eq!(fa, public_key_fingerprint(&a.to_bytes()));
     assert_ne!(fa, public_key_fingerprint(&b.to_bytes()));
 }
+
+#[test]
+fn test_encrypted_data_variant_detection() {
+    let (pk, _) = generate_hybrid_keypair().unwrap();
+    let pqc_json = serde_json::to_string(&encrypt_string_pqc("x", &pk, None).unwrap()).unwrap();
+    assert!(matches!(
+        serde_json::from_str::<EncryptedData>(&pqc_json).unwrap(),
+        EncryptedData::Pqc(_)
+    ));
+
+    let (classic, _) = encrypt_string_classic("x", None, None).unwrap();
+    let classic_json = serde_json::to_string(&classic).unwrap();
+    assert!(matches!(
+        serde_json::from_str::<EncryptedData>(&classic_json).unwrap(),
+        EncryptedData::Classic(_)
+    ));
+}
