@@ -16,7 +16,7 @@ struct Cli {
         long,
         global = true,
         env = "QSHARE_SERVER",
-        default_value = "http://localhost:3000"
+        default_value = "https://share.brainfish.ai"
     )]
     server: String,
 

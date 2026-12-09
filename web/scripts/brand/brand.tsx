@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import '../../src/styles.css';
 import { IsoScene } from '../../src/components/IsoScene';
+import { appIcon } from './marks';
 
 // Pages that render-brand.mjs screenshots into public/. ?view= picks one.
 const view = new URLSearchParams(window.location.search).get('view');
@@ -10,7 +11,7 @@ function Og() {
     <div className="flex h-[630px] w-[1200px] items-center justify-between overflow-hidden border-b-8 border-primary bg-page px-20">
       <div className="max-w-[720px]">
         <div className="flex items-center gap-5">
-          <img src="/quantum-mark.svg" alt="" className="h-16 w-24" />
+          <img src="/quantum-mark.svg" alt="" className="size-16" />
           <span className="text-3xl text-ink-subtle">by Brainfish</span>
         </div>
         <h1 className="mt-8 font-display text-[96px] leading-none font-bold tracking-tight whitespace-nowrap">Quantum Share</h1>
@@ -31,16 +32,20 @@ function Og() {
   );
 }
 
+const appIconUrl = `data:image/svg+xml,${encodeURIComponent(appIcon())}`;
+
+// Up to 48px the simplified mark; above that the full mark on a tile.
 function Icon({ size }: { size: number }) {
-  return <img src="/favicon.svg" alt="" width={size} height={size} className="block" />;
+  return <img src={size <= 48 ? '/favicon.svg' : appIconUrl} alt="" width={size} height={size} className="block" />;
 }
 
-// Maskable icons are cropped to a circle 80% of their width, so the mark sits in the middle on
-// a full-bleed background.
-function Maskable({ size }: { size: number }) {
+// The full mark on a full-bleed ink background, at `scale` of the width. Maskable icons are
+// cropped to a centred circle 80% of their width, and iOS rounds the corners itself.
+function OnInk({ size, scale }: { size: number; scale: number }) {
+  const mark = Math.round(size * scale);
   return (
     <div className="flex items-center justify-center bg-mono-1000" style={{ width: size, height: size }}>
-      <Icon size={Math.round(size * 0.7)} />
+      <img src="/quantum-mark.svg" alt="" width={mark} height={mark} className="block" />
     </div>
   );
 }
@@ -51,11 +56,9 @@ createRoot(document.getElementById('root')!).render(
   view === 'og' ? (
     <Og />
   ) : view === 'maskable' ? (
-    <Maskable size={size} />
+    <OnInk size={size} scale={0.6} />
   ) : view === 'apple' ? (
-    <div className="bg-mono-1000">
-      <Icon size={size} />
-    </div>
+    <OnInk size={size} scale={0.72} />
   ) : (
     <Icon size={size} />
   ),
