@@ -1,15 +1,26 @@
 import { Check, Copy } from 'lucide-react';
 import { useId, useMemo } from 'react';
+import { tokenizeJson } from '../lib/json';
 import { tokenize } from '../lib/shell';
 import { useCopy } from './ui';
 
 /**
- * A terminal-style block of shell commands. The `$` prompts are drawn, not part of the text, so
- * selecting or copying gets only the commands.
+ * A terminal-style block of shell commands, or of JSON config. The `$` prompts are drawn, not part
+ * of the text, so selecting or copying gets only the commands.
  */
-export function CodeBlock({ title, code, label }: { title: string; code: string; label: string }) {
+export function CodeBlock({
+  title,
+  code,
+  label,
+  language = 'bash',
+}: {
+  title: string;
+  code: string;
+  label: string;
+  language?: 'bash' | 'json';
+}) {
   const id = useId();
-  const lines = useMemo(() => tokenize(code), [code]);
+  const lines = useMemo(() => (language === 'json' ? tokenizeJson(code) : tokenize(code)), [code, language]);
   const { copy, copied } = useCopy();
   const isCopied = copied === 'code';
 
