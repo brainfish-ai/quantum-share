@@ -14,43 +14,21 @@ jobs:
     name: Test Suite
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-      
-      - name: Cache cargo registry
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
-      
-      - name: Cache cargo index
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/git
-          key: ${{ runner.os }}-cargo-git-${{ hashFiles('**/Cargo.lock') }}
-      
-      - name: Cache cargo build
-        uses: actions/cache@v4
-        with:
-          path: target
-          key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
-      
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test --workspace --verbose
+        run: cargo test --workspace
 
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      
+      - uses: Swatinem/rust-cache@v2
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -58,13 +36,10 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -72,57 +47,125 @@ jobs:
     name: Security Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install cargo-audit
-        run: cargo install cargo-audit
-      
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - name: Run audit
-        # RUSTSEC-2026-0620: curve25519-dalek AVX-512 bug - x25519-dalek unaffected (x-only ops)
-        # See SECURITY.md for detailed explanation
-        run: cargo audit --ignore RUSTSEC-2026-0620
+        run: cargo audit --deny warnings
 
   deny:
     name: Cargo Deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install cargo-deny
-        run: cargo install cargo-deny
-      
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - name: Run deny
         run: cargo deny check
 
-  wasm:
-    name: WASM Build
+  e2e:
+    name: Web and E2E
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-      
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build API and CLI
+        run: cargo build -p quantum-share-api -p quantum-share-cli
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
       - name: Build WASM
-        run: cd crates/quantum-share-wasm && wasm-pack build --target web
+        working-directory: web
+        run: npm run wasm
+
+      - name: Typecheck and build web app
+        working-directory: web
+        run: npm run build
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Start API
+        run: |
+          REDIS_URL=redis://127.0.0.1:6379 PORT=3000 ./target/debug/quantum-share-api > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/health && exit 0; sleep 1; done
+          cat api.log; exit 1
+
+      - name: Run Playwright (desktop and mobile)
+        working-directory: web
+        env:
+          QSHARE_BIN: ${{ github.workspace }}/target/debug/qshare
+        run: npx playwright test
+
+      - name: API log
+        if: always()
+        run: cat api.log || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 14
 
   docker:
     name: Docker Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Build Docker image
-        run: docker build -t quantum-share-api:test .
-      
-      - name: Test Docker image
+      - uses: actions/checkout@v7
+
+      - name: Build API image
+        run: docker build --target api -t quantum-share-api:test .
+
+      - name: Build web image
+        run: docker build --target web -t quantum-share-web:test .
+
+      - name: Smoke test the stack
         run: |
-          # Verify the image was built successfully
-          docker images quantum-share-api:test
-          # Verify the binary exists and is executable
-          docker run --rm quantum-share-api:test quantum-share-api --version || echo "Binary check complete"
+          set -euo pipefail
+          docker run --rm quantum-share-api:test quantum-share-api --version
+          docker network create qs
+          docker run -d --name redis --network qs redis:7-alpine
+          docker run -d --name api --network qs -e REDIS_URL=redis://redis:6379 quantum-share-api:test
+          docker run -d --name web --network qs -p 8080:80 quantum-share-web:test
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/health && break; sleep 1; done
+          echo
+          # The SPA and its security headers
+          curl -sfI http://127.0.0.1:8080/s/some-id | tee headers.txt
+          grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
+          grep -qi "referrer-policy: no-referrer" headers.txt
+          curl -sf http://127.0.0.1:8080/ | grep -q "Quantum Share by Brainfish"
+          # The WASM module is served with the right type
+          wasm=$(docker exec web sh -c 'ls /usr/share/nginx/html/assets | grep "\.wasm$"')
+          curl -sfI "http://127.0.0.1:8080/assets/$wasm" | grep -qi "content-type: application/wasm"
+          # nginx proxies the API: an unknown secret is a JSON 404 from the API
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/secrets/nope)" = 404
+          # nginx accepts a 12 MB body and the API rejects it as invalid, not as too large for nginx
+          head -c 12000000 /dev/zero | tr '\0' 'a' | sed 's/^/{"encrypted_data":"/; s/$/"}/' > big.json
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' --data-binary @big.json http://127.0.0.1:8080/api/secrets)
+          echo "12 MB body -> $code"; test "$code" = 422 -o "$code" = 400
+          docker logs api
