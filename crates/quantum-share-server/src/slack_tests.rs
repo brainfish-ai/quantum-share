@@ -187,4 +187,15 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_post_to_slack_request_deserialization() {
+        use crate::slack_routes::PostToSlackRequest;
+
+        let json = r#"{"token":"abc123","link":"https://share.example.com/s/xyz#key"}"#;
+        let req: PostToSlackRequest = serde_json::from_str(json).unwrap();
+
+        assert_eq!(req.token, "abc123");
+        assert_eq!(req.link, "https://share.example.com/s/xyz#key");
+    }
 }

@@ -1,5 +1,20 @@
 # Slack Integration
 
+Quantum Share can be installed as a Slack app to share secrets directly from Slack.
+
+## Security Note: Posted Links
+
+When a secret link is posted to Slack via "Post to Slack":
+
+- The **full URL including the key fragment** passes through the Worker and Slack in transit
+- This is inherent to posting any link in Slack - the complete URL must be transmitted
+- The link works like any other share link: recipient opens it, browser decrypts client-side  
+- The stored ciphertext remains zero-knowledge (server never decrypts)
+
+The key fragment travels in the URL for all Slack-posted links. This is by design: Slack must receive the complete URL to post it.
+
+## How it works
+
 Quantum Share can be installed as a Slack app, letting teams share secrets securely without leaving Slack.
 
 ## How it works

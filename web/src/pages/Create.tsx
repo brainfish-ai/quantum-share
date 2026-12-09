@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { ChevronDown, Clock, Flame, KeyRound, Mail, Repeat } from 'lucide-react';
 import { api, ApiError, type Expiration } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { formatTime, isEmail, secretLink } from '../lib/format';
+import { parseAndClearSlackContext, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
@@ -193,6 +194,11 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
 function Result({ created, onReset }: { created: Created; onReset: () => void }) {
   const [separate, setSeparate] = useState(false);
   const [emailed, setEmailed] = useState(0);
+  const [slackContext, setSlackContext] = useState<{ token: string; context: SlackContext } | null>(null);
+  const [slackPosting, setSlackPosting] = useState(false);
+  const [slackPosted, setSlackPosted] = useState(false);
+  const [slackError, setSlackError] = useState<string>();
+
   const full = secretLink(created.id, created.key);
   const facts = [
     { icon: <Clock aria-hidden className="size-4" />, text: `Deleted ${formatTime(created.expiresAt)}` },
@@ -201,6 +207,32 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
       : { icon: <Repeat aria-hidden className="size-4" />, text: 'Can be opened until then' },
     ...(created.hasPassphrase ? [{ icon: <KeyRound aria-hidden className="size-4" />, text: 'Passphrase required' }] : []),
   ];
+
+  // Check for Slack context on mount
+  useEffect(() => {
+    const token = parseAndClearSlackContext();
+    if (token) {
+      verifySlackContext(token).then((context) => {
+        if (context) {
+          setSlackContext({ token, context });
+        }
+      });
+    }
+  }, []);
+
+  async function handlePostToSlack() {
+    if (!slackContext) return;
+    setSlackPosting(true);
+    setSlackError(undefined);
+    try {
+      await postToSlack(slackContext.token, full);
+      setSlackPosted(true);
+    } catch (err) {
+      setSlackError(err instanceof Error ? err.message : 'Failed to post to Slack');
+    } finally {
+      setSlackPosting(false);
+    }
+  }
 
   return (
     <Card>
@@ -246,6 +278,35 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
           </div>
 
           <EmailLink created={created} onSent={() => setEmailed((n) => n + 1)} />
+
+          {slackContext && !slackPosted && (
+            <div className="rounded-md border border-line p-4">
+              <p className="mb-3 text-sm text-ink-subtle">
+                {slackContext.context.target
+                  ? `Post this link to Slack ${slackContext.context.target.startsWith('C') ? 'channel' : 'DM'}`
+                  : 'Send this link via Slack DM'}
+              </p>
+              <button
+                type="button"
+                className="btn-primary w-full"
+                onClick={handlePostToSlack}
+                disabled={slackPosting}
+              >
+                {slackPosting ? <Spinner /> : 'Post to Slack'}
+              </button>
+              {slackError && (
+                <Alert tone="error" title="Failed to post" className="mt-3">
+                  {slackError}
+                </Alert>
+              )}
+            </div>
+          )}
+
+          {slackPosted && (
+            <Alert tone="success" title="Posted to Slack">
+              The link has been sent.
+            </Alert>
+          )}
         </div>
 
         <div className="border-t border-line pt-6">

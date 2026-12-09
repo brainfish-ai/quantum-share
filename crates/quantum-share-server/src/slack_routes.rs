@@ -5,8 +5,8 @@
 use crate::{
     error::ApiError,
     slack::{
-        create_context_token, help_text, router_support::SlackBackend, verify_context_token,
-        verify_slack_signature, CommandResponse, SlackConfig, SlashCommand,
+        create_context_token, decrypt_token, help_text, router_support::SlackBackend,
+        verify_context_token, verify_slack_signature, CommandResponse, SlackConfig, SlashCommand,
     },
 };
 use axum::{
@@ -359,4 +359,130 @@ pub async fn verify_token<B: SlackBackend>(
             target: None,
         })),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PostToSlackRequest {
+    pub token: String,
+    pub link: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SlackPostMessageRequest {
+    channel: String,
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SlackPostMessageResponse {
+    ok: bool,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SlackConversationOpenResponse {
+    ok: bool,
+    error: Option<String>,
+    channel: Option<SlackChannel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SlackChannel {
+    id: String,
+}
+
+/// Post a secret link to Slack
+pub async fn post_to_slack<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+    Json(payload): Json<PostToSlackRequest>,
+) -> Result<StatusCode> {
+    // Verify and consume context token (single-use)
+    let context = verify_context_token(&state.config, &payload.token)?;
+
+    // Check if already used and mark as used (atomic single-use check)
+    if !state
+        .backend
+        .mark_context_token_used(&context.nonce)
+        .await?
+    {
+        return Err(ApiError::Forbidden("token_used", "token already used".into()));
+    }
+
+    // Get workspace install
+    let install = state
+        .backend
+        .get_workspace_install(&context.workspace_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    // Decrypt bot token
+    let bot_token = decrypt_token(&install.encrypted_bot_token, &state.config.token_encryption_key)?;
+
+    // Determine channel: either from context.target or DM to context.user_id
+    let channel = if let Some(target) = &context.target {
+        // Post to specified channel or user
+        target.clone()
+    } else {
+        // Open DM with the user
+        open_dm(&bot_token, &context.user_id).await?
+    };
+
+    // Post the link
+    post_message(&bot_token, &channel, &payload.link).await?;
+
+    Ok(StatusCode::OK)
+}
+
+async fn open_dm(bot_token: &str, user_id: &str) -> Result<String> {
+    let client = reqwest::Client::new();
+    let response: SlackConversationOpenResponse = client
+        .post("https://slack.com/api/conversations.open")
+        .header("Authorization", format!("Bearer {}", bot_token))
+        .header("Content-Type", "application/json; charset=utf-8")
+        .json(&serde_json::json!({ "users": user_id }))
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack api error: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
+
+    if !response.ok {
+        return Err(ApiError::Unavailable(
+            "slack_error",
+            response.error.unwrap_or_else(|| "failed to open DM".into()),
+        ));
+    }
+
+    Ok(response
+        .channel
+        .ok_or_else(|| ApiError::internal("no channel in response"))?
+        .id)
+}
+
+async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> {
+    let client = reqwest::Client::new();
+    let response: SlackPostMessageResponse = client
+        .post("https://slack.com/api/chat.postMessage")
+        .header("Authorization", format!("Bearer {}", bot_token))
+        .header("Content-Type", "application/json; charset=utf-8")
+        .json(&SlackPostMessageRequest {
+            channel: channel.to_string(),
+            text: text.to_string(),
+        })
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack api error: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
+
+    if !response.ok {
+        return Err(ApiError::Unavailable(
+            "slack_error",
+            response.error.unwrap_or_else(|| "failed to post message".into()),
+        ));
+    }
+
+    Ok(())
 }
