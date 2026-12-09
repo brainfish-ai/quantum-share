@@ -5,6 +5,7 @@ members = [
     "crates/quantum-share-api",
     "crates/quantum-share-cli",
     "crates/quantum-share-server",
+    "crates/quantum-share-worker",
 ]
 resolver = "2"
 
@@ -40,3 +41,6 @@ lto = true
 codegen-units = 1
 strip = true
 
+# strip = true would remove the target_features section that wasm-bindgen reads.
+[profile.release.package.quantum-share-worker]
+strip = "debuginfo"

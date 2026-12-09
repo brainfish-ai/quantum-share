@@ -31,3 +31,8 @@ web/blob-report/
 
 # Local redis snapshot
 dump.rdb
+
+# Cloudflare Worker
+.wrangler/
+crates/quantum-share-worker/build/
+.dev.vars*
