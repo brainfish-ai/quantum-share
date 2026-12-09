@@ -39,7 +39,7 @@ export default function Layout() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
           <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
-            <img src="/quantum-mark.svg" alt="" width="36" height="24" className="h-6 w-9" />
+            <img src="/quantum-mark.svg" alt="" width="28" height="28" className="size-7" />
             <span className="flex items-baseline gap-1.5">
               <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
               <span className="text-sm text-ink-subtle">by Brainfish</span>
@@ -72,10 +72,12 @@ export default function Layout() {
 
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-ink-subtle sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <a href="https://brainfish.ai" className="flex w-fit items-center gap-2 rounded-md hover:text-ink" rel="noopener">
-            <span>Made by</span>
-            <img src="/brainfish-logo.svg" alt="Brainfish" width="90" height="20" className="h-5 w-auto" />
-          </a>
+          <p>
+            Made by{' '}
+            <a href="https://brainfish.ai" className="font-medium text-ink hover:underline" rel="noopener">
+              Brainfish
+            </a>
+          </p>
           <ul className="flex flex-wrap gap-x-5 gap-y-2">
             <li>
               <NavLink to="/how-it-works" className="hover:text-ink">

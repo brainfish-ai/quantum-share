@@ -1,5 +1,5 @@
-// Renders the PNG and ICO brand assets in public/ from the SVG marks and the React scene.
-// Run with `npm run brand` after changing public/favicon.svg, public/quantum-mark.svg or
+// Writes the SVG marks in public/ from scripts/brand/marks.ts, then renders the PNG and ICO brand
+// assets from them and the React scene. Run with `npm run brand` after changing marks.ts or
 // components/IsoScene.tsx, and commit the results.
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
@@ -54,6 +54,10 @@ function save(file, data) {
 }
 
 try {
+  const marks = await server.ssrLoadModule('/scripts/brand/marks.ts');
+  save('quantum-mark.svg', marks.quantumMark());
+  save('favicon.svg', marks.smallMark());
+
   const icoImages = [];
   for (const size of [16, 32, 48]) icoImages.push({ size, png: await render({ view: 'icon', size, transparent: true }) });
   save('favicon.ico', ico(icoImages));

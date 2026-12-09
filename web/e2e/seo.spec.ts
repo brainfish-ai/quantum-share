@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { createRequest, createText, secretId } from './helpers';
+import { quantumMark, smallMark } from '../scripts/brand/marks';
 
 const SITE = 'https://share.brainfish.ai';
 const NOINDEX = 'noindex, nofollow';
@@ -138,6 +139,20 @@ test.describe('site files @desktop-only', () => {
     for (const term of ['XChaCha20-Poly1305', 'X25519 + ML-KEM-768', 'Argon2id', 'HKDF-SHA3-256', 'https://github.com/brainfish-ai/quantum-share']) {
       expect(llms).toContain(term);
     }
+  });
+
+  test('the quantum mark is the logo, and the SVGs are the ones marks.ts draws', async ({ page, request }) => {
+    await page.goto('/');
+    const home = page.getByRole('link', { name: 'Quantum Share by Brainfish' });
+    await expect(home.locator('img')).toHaveAttribute('src', '/quantum-mark.svg');
+    const footer = page.getByRole('contentinfo');
+    await expect(footer).toContainText('Made by Brainfish');
+    await expect(footer.getByRole('link', { name: 'Brainfish', exact: true })).toHaveAttribute('href', 'https://brainfish.ai');
+    await expect(footer.locator('img')).toHaveCount(0);
+
+    expect(await (await request.get('/quantum-mark.svg')).text(), 'run npm run brand').toBe(quantumMark());
+    expect(await (await request.get('/favicon.svg')).text(), 'run npm run brand').toBe(smallMark());
+    expect((await request.get('/brainfish-logo.svg')).headers()['content-type'] ?? '').not.toContain('svg');
   });
 
   test('favicons, web app manifest and share image', async ({ request }) => {
