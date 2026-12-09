@@ -405,7 +405,10 @@ pub async fn post_to_slack<B: SlackBackend>(
         .mark_context_token_used(&context.nonce)
         .await?
     {
-        return Err(ApiError::Forbidden("token_used", "token already used".into()));
+        return Err(ApiError::Forbidden(
+            "token_used",
+            "token already used".into(),
+        ));
     }
 
     // Get workspace install
@@ -416,7 +419,10 @@ pub async fn post_to_slack<B: SlackBackend>(
         .ok_or(ApiError::NotFound)?;
 
     // Decrypt bot token
-    let bot_token = decrypt_token(&install.encrypted_bot_token, &state.config.token_encryption_key)?;
+    let bot_token = decrypt_token(
+        &install.encrypted_bot_token,
+        &state.config.token_encryption_key,
+    )?;
 
     // Determine channel: either from context.target or DM to context.user_id
     let channel = if let Some(target) = &context.target {
@@ -480,7 +486,9 @@ async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> 
     if !response.ok {
         return Err(ApiError::Unavailable(
             "slack_error",
-            response.error.unwrap_or_else(|| "failed to post message".into()),
+            response
+                .error
+                .unwrap_or_else(|| "failed to post message".into()),
         ));
     }
 
