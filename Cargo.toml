@@ -1,0 +1,46 @@
+[workspace]
+members = [
+    "crates/quantum-share-core",
+    "crates/quantum-share-wasm",
+    "crates/quantum-share-api",
+    "crates/quantum-share-cli",
+    "crates/quantum-share-server",
+    "crates/quantum-share-worker",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Ajain Vivek <1182600+ajainvivek@users.noreply.github.com>"]
+
+[workspace.dependencies]
+# Crypto
+ml-kem = "0.3"
+hybrid-array = "0.4"
+x25519-dalek = { version = "3.0", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha3 = "0.10"
+argon2 = { version = "0.5", features = ["std"] }
+zeroize = { version = "1", features = ["derive"] }
+getrandom = { version = "0.2", features = ["js"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+
+# Error handling
+thiserror = "2.0"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+# strip = true would remove the target_features section that wasm-bindgen reads.
+[profile.release.package.quantum-share-worker]
+strip = "debuginfo"

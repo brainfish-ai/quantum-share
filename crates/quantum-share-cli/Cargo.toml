@@ -1,0 +1,20 @@
+[package]
+name = "quantum-share-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "CLI for Quantum Share secret sharing"
+
+[[bin]]
+name = "qshare"
+path = "src/main.rs"
+
+[dependencies]
+quantum-share-core = { path = "../quantum-share-core" }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { version = "0.13", features = ["json", "blocking", "rustls"], default-features = false }
+x25519-dalek = { workspace = true }
+anyhow = "1"

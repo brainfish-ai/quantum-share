@@ -1,0 +1,38 @@
+node_modules/
+dist/
+build/
+.env
+.env.local
+*.log
+.DS_Store
+coverage/
+.turbo
+.vercel
+*.tsbuildinfo
+
+# Rust build artifacts
+/target/
+**/target/
+
+# Web build artifacts
+web/node_modules/
+web/dist/
+
+# WASM build artifacts
+pkg/
+crates/*/pkg/
+web/pkg/
+web/src/wasm/
+
+# Playwright output
+web/test-results/
+web/playwright-report/
+web/blob-report/
+
+# Local redis snapshot
+dump.rdb
+
+# Cloudflare Worker
+.wrangler/
+crates/quantum-share-worker/build/
+.dev.vars*

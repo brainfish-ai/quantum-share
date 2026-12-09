@@ -1,0 +1,91 @@
+// Quantum Share on Cloudflare Workers. See docs/deploy-cloudflare.md.
+//
+// The top level is for `wrangler dev` and e2e tests; `staging` and `production` are the real
+// deployments. Bindings and vars aren't inherited, so each environment lists all of them.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "quantum-share",
+  "main": "build/index.js",
+  "compatibility_date": "2026-12-09",
+  "build": {
+    "command": "worker-build --release"
+  },
+  "assets": {
+    "directory": "../../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The Worker adds the CSP and security headers to every asset response.
+    "run_worker_first": true
+  },
+  "observability": {
+    "enabled": true
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SecretObject", "RequestObject"]
+    }
+  ],
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "SECRETS", "class_name": "SecretObject" },
+      { "name": "REQUESTS", "class_name": "RequestObject" }
+    ]
+  },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets-dev" }],
+  // High limits so e2e suites aren't throttled locally.
+  "ratelimits": [
+    { "name": "CREATE_LIMITER", "namespace_id": "4101", "simple": { "limit": 10000, "period": 60 } },
+    { "name": "EMAIL_LIMITER", "namespace_id": "4102", "simple": { "limit": 10000, "period": 60 } }
+  ],
+  "vars": {
+    "PUBLIC_URL": "http://localhost:8787",
+    "EMAIL_FROM": "Quantum Share <noreply@share.brainfish.ai>"
+  },
+
+  "env": {
+    "staging": {
+      "workers_dev": true,
+      "durable_objects": {
+        "bindings": [
+          { "name": "SECRETS", "class_name": "SecretObject" },
+          { "name": "REQUESTS", "class_name": "RequestObject" }
+        ]
+      },
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets-staging" }],
+      "ratelimits": [
+        { "name": "CREATE_LIMITER", "namespace_id": "4111", "simple": { "limit": 30, "period": 60 } },
+        { "name": "EMAIL_LIMITER", "namespace_id": "4112", "simple": { "limit": 5, "period": 60 } }
+      ],
+      // The deploy workflow sets PUBLIC_URL to the workers.dev URL with --var. Email links
+      // need it, so email stays off while it's empty.
+      "vars": {
+        "PUBLIC_URL": "",
+        "EMAIL_FROM": "Quantum Share <noreply@share.brainfish.ai>"
+      }
+    },
+    "production": {
+      "workers_dev": false,
+      "preview_urls": false,
+      // share.brainfish.ai is a Cloudflare for SaaS custom hostname on our SaaS zone. The
+      // deploy workflow replaces the placeholder with the CLOUDFLARE_SAAS_ZONE repo variable.
+      "routes": [{ "pattern": "share.brainfish.ai/*", "zone_name": "__CLOUDFLARE_SAAS_ZONE__" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "SECRETS", "class_name": "SecretObject" },
+          { "name": "REQUESTS", "class_name": "RequestObject" }
+        ]
+      },
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets" }],
+      "ratelimits": [
+        { "name": "CREATE_LIMITER", "namespace_id": "4121", "simple": { "limit": 30, "period": 60 } },
+        { "name": "EMAIL_LIMITER", "namespace_id": "4122", "simple": { "limit": 5, "period": 60 } }
+      ],
+      "vars": {
+        "PUBLIC_URL": "https://share.brainfish.ai",
+        "EMAIL_FROM": "Quantum Share <noreply@share.brainfish.ai>"
+      }
+    }
+  }
+}

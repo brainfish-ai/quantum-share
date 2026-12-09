@@ -1,0 +1,92 @@
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigation, useRevalidator } from 'react-router';
+
+const navLink = (isActive: boolean) =>
+  `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+    isActive ? 'bg-muted text-ink' : 'text-ink-subtle hover:bg-muted hover:text-ink'
+  }`;
+
+export default function Layout() {
+  const navigation = useNavigation();
+  const { pathname, key } = useLocation();
+  const revalidator = useRevalidator();
+  const [visit, setVisit] = useState(0);
+
+  // Opening the same link again in this tab is a fragment navigation: the browser fires popstate
+  // with no history state and the router keeps its location key. Treat it as a fresh visit.
+  useEffect(() => {
+    const onPop = () => {
+      if (window.history.state !== null) return;
+      setVisit((v) => v + 1);
+      revalidator.revalidate();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [revalidator]);
+  const sending = pathname === '/' || pathname === '/upload';
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <a
+        href="#main"
+        className="sr-only z-10 rounded-md bg-surface px-3 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2"
+      >
+        Skip to content
+      </a>
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
+          <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
+            <img src="/brainfish-mark.svg" alt="" width="36" height="19" className="h-[19px] w-9" />
+            <span className="flex items-baseline gap-1.5">
+              <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
+              <span className="text-sm text-ink-subtle">by Brainfish</span>
+            </span>
+          </NavLink>
+          <nav aria-label="Main" className="-mx-3 flex items-center sm:mx-0">
+            <NavLink to="/" aria-current={sending ? 'page' : undefined} className={navLink(sending)}>
+              Send
+            </NavLink>
+            <NavLink to="/request" className={({ isActive }) => navLink(isActive)}>
+              Request
+            </NavLink>
+            <NavLink to="/how-it-works" className={({ isActive }) => navLink(isActive)}>
+              How it works
+            </NavLink>
+          </nav>
+        </div>
+      </header>
+
+      <main id="main" className="flex-1 px-4 pt-8 pb-16 sm:px-6 sm:pt-12" aria-busy={navigation.state === 'loading'}>
+        <div key={`${key}-${visit}`}>
+          <Outlet />
+        </div>
+      </main>
+
+      <footer className="border-t border-line bg-surface">
+        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-ink-subtle sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <a href="https://brainfish.ai" className="flex w-fit items-center gap-2 rounded-md hover:text-ink" rel="noopener">
+            <span>Made by</span>
+            <img src="/brainfish-logo.svg" alt="Brainfish" width="90" height="20" className="h-5 w-auto" />
+          </a>
+          <ul className="flex flex-wrap gap-x-5 gap-y-2">
+            <li>
+              <NavLink to="/how-it-works" className="hover:text-ink">
+                How it works
+              </NavLink>
+            </li>
+            <li>
+              <a href="https://github.com/brainfish-ai/quantum-share" className="hover:text-ink" rel="noopener">
+                Source code
+              </a>
+            </li>
+            <li>
+              <a href="https://brainfish.ai" className="hover:text-ink" rel="noopener">
+                brainfish.ai
+              </a>
+            </li>
+          </ul>
+        </div>
+      </footer>
+      <ScrollRestoration />
+    </div>
+  );
+}

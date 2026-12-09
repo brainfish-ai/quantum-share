@@ -1,0 +1,629 @@
+//! The Quantum Share HTTP API, independent of where it runs.
+//!
+//! [`router`] serves the same routes, status codes and JSON on every [`Backend`]: Redis for the
+//! self-hosted server, Durable Objects and R2 for the Cloudflare Worker.
+
+pub mod backend;
+pub mod email;
+pub mod error;
+pub mod model;
+
+#[cfg(test)]
+mod tests;
+
+use axum::{
+    extract::{DefaultBodyLimit, Path, State},
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Extension, Json, Router,
+};
+use backend::{Backend, OutboundRequest, PutReply, RateBucket, TakeReply};
+use bytes::Bytes;
+use error::ApiError;
+use model::*;
+use quantum_share_core::{
+    pqc::HybridPublicKey,
+    types::{EncryptedData, EncryptionMode, RecipientRequest, SecretMetadata},
+    utils::{base64_to_bytes, generate_id},
+};
+use std::sync::Arc;
+use tracing::{debug, warn};
+
+pub use backend::Result;
+
+/// Lifetimes the API accepts, in seconds: 1 hour, 1 day, 1 week.
+pub const ALLOWED_EXPIRATIONS: [i64; 3] = [3600, 86_400, 604_800];
+
+/// Largest request body. Fits a 10 MiB file after encryption and base64 encoding.
+pub const MAX_BODY_BYTES: usize = 15 * 1024 * 1024;
+
+/// Emails one secret can trigger, so a link can't be used to spam an inbox.
+pub const EMAILS_PER_SECRET: u32 = 3;
+
+const RESEND_API_URL: &str = "https://api.resend.com/emails";
+const TURNSTILE_VERIFY_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const TURNSTILE_HEADER: &str = "cf-turnstile-response";
+
+#[derive(Debug, Clone)]
+pub struct EmailConfig {
+    pub api_key: String,
+    pub api_url: String,
+    pub from: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TurnstileConfig {
+    pub secret_key: String,
+    pub site_key: String,
+    pub verify_url: String,
+}
+
+/// Deployment settings. Read once at startup from environment variables or Worker bindings.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    /// Public origin of the web app, such as `https://share.brainfish.ai`. Email links use it
+    /// instead of the request's Host header, which a client controls.
+    pub public_url: Option<String>,
+    pub email: Option<EmailConfig>,
+    pub turnstile: Option<TurnstileConfig>,
+    /// Header that carries the client address, set by a trusted proxy.
+    pub client_ip_header: Option<HeaderName>,
+    pub service: &'static str,
+}
+
+/// Lookup for deployment settings, so both targets read the same names.
+pub trait Settings {
+    fn get(&self, name: &str) -> Option<String>;
+}
+
+impl Config {
+    /// Reads `PUBLIC_URL`, `RESEND_API_KEY`, `RESEND_API_URL`, `EMAIL_FROM`,
+    /// `TURNSTILE_SECRET_KEY`, `TURNSTILE_SITE_KEY` and `CLIENT_IP_HEADER`.
+    /// Email needs `PUBLIC_URL` and `RESEND_API_KEY`; Turnstile needs both of its keys.
+    pub fn from_settings(service: &'static str, s: &impl Settings) -> Self {
+        let get = |name: &str| {
+            s.get(name)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let public_url = get("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string());
+        let email = match (get("RESEND_API_KEY"), &public_url) {
+            (Some(api_key), Some(_)) => Some(EmailConfig {
+                api_key,
+                api_url: get("RESEND_API_URL").unwrap_or_else(|| RESEND_API_URL.into()),
+                from: get("EMAIL_FROM")
+                    .unwrap_or_else(|| "Quantum Share <noreply@share.brainfish.ai>".into()),
+            }),
+            _ => None,
+        };
+        let turnstile = match (get("TURNSTILE_SECRET_KEY"), get("TURNSTILE_SITE_KEY")) {
+            (Some(secret_key), Some(site_key)) => Some(TurnstileConfig {
+                secret_key,
+                site_key,
+                verify_url: get("TURNSTILE_VERIFY_URL")
+                    .unwrap_or_else(|| TURNSTILE_VERIFY_URL.into()),
+            }),
+            _ => None,
+        };
+        let client_ip_header = get("CLIENT_IP_HEADER").and_then(|h| h.parse().ok());
+        Config {
+            public_url,
+            email,
+            turnstile,
+            client_ip_header,
+            service,
+        }
+    }
+}
+
+/// Client address set by the server itself, for example from the TCP connection.
+#[derive(Debug, Clone)]
+pub struct ClientAddr(pub String);
+
+struct AppState<B> {
+    backend: B,
+    config: Arc<Config>,
+}
+
+impl<B: Clone> Clone for AppState<B> {
+    fn clone(&self) -> Self {
+        Self {
+            backend: self.backend.clone(),
+            config: self.config.clone(),
+        }
+    }
+}
+
+pub fn router<B: Backend>(backend: B, config: Config) -> Router {
+    let state = AppState {
+        backend,
+        config: Arc::new(config),
+    };
+    Router::new()
+        .route("/health", get(health::<B>))
+        .route("/api/config", get(app_config::<B>))
+        .route("/api/secrets", post(create_secret::<B>))
+        .route("/api/secrets/{id}", get(secret_status::<B>))
+        .route("/api/secrets/{id}/open", post(open_secret::<B>))
+        .route("/api/secrets/{id}/email", post(email_secret::<B>))
+        .route("/api/requests", post(create_request::<B>))
+        .route(
+            "/api/requests/{id}",
+            get(get_request::<B>).delete(revoke_request::<B>),
+        )
+        .route("/api/requests/{id}/reply", post(reply_to_request::<B>))
+        .route("/api/requests/{id}/collect", post(collect_reply::<B>))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::middleware::map_response(no_store))
+        .with_state(state)
+}
+
+async fn no_store(mut res: Response) -> Response {
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+pub fn validate_expiration(seconds: i64) -> Result<i64> {
+    if ALLOWED_EXPIRATIONS.contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err(ApiError::BadRequest(
+            "invalid_expiration",
+            "expiration must be 3600, 86400 or 604800 seconds".into(),
+        ))
+    }
+}
+
+/// Compares in time independent of where the inputs first differ.
+pub fn tokens_match(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+fn client_ip(config: &Config, headers: &HeaderMap, addr: Option<&ClientAddr>) -> String {
+    config
+        .client_ip_header
+        .as_ref()
+        .and_then(|h| headers.get(h))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(|v| v.trim().to_string())
+        .or_else(|| addr.map(|a| a.0.clone()))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+async fn limit<B: Backend>(backend: &B, bucket: RateBucket, ip: &str) -> Result<()> {
+    if backend.rate_limit(bucket, ip).await? {
+        Ok(())
+    } else {
+        debug!(bucket = bucket.name(), "rate limited");
+        Err(ApiError::TooManyRequests)
+    }
+}
+
+async fn verify_turnstile<B: Backend>(
+    backend: &B,
+    config: &Config,
+    headers: &HeaderMap,
+    ip: &str,
+) -> Result<()> {
+    let Some(t) = &config.turnstile else {
+        return Ok(());
+    };
+    let failed = || {
+        ApiError::Forbidden(
+            "turnstile_failed",
+            "the anti-abuse check failed, reload the page and try again".into(),
+        )
+    };
+    let token = headers
+        .get(TURNSTILE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 2048)
+        .ok_or_else(failed)?;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "secret": t.secret_key,
+        "response": token,
+        "remoteip": ip,
+    }))?;
+    let res = backend
+        .http_post(OutboundRequest {
+            url: t.verify_url.clone(),
+            headers: vec![("content-type", "application/json".into())],
+            body,
+        })
+        .await?;
+    let ok = res.status == 200
+        && serde_json::from_slice::<serde_json::Value>(&res.body)
+            .ok()
+            .and_then(|v| v.get("success")?.as_bool())
+            .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err(failed())
+    }
+}
+
+/// Sends through Resend's HTTP API. Logs neither the address nor the content.
+async fn send_email<B: Backend>(
+    backend: &B,
+    config: &EmailConfig,
+    to: &str,
+    message: email::Message,
+) -> Result<()> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "from": config.from,
+        "to": [to],
+        "subject": message.subject,
+        "html": message.html,
+        "text": message.text,
+    }))?;
+    let res = backend
+        .http_post(OutboundRequest {
+            url: config.api_url.clone(),
+            headers: vec![
+                ("authorization", format!("Bearer {}", config.api_key)),
+                ("content-type", "application/json".into()),
+            ],
+            body,
+        })
+        .await?;
+    if (200..300).contains(&res.status) {
+        Ok(())
+    } else {
+        warn!(status = res.status, "email provider refused the message");
+        Err(ApiError::Unavailable(
+            "email_failed",
+            "the email couldn't be sent, try again later".into(),
+        ))
+    }
+}
+
+fn json_body(body: Bytes) -> Response {
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+async fn health<B: Backend>(State(st): State<AppState<B>>) -> impl IntoResponse {
+    let ok = st.backend.healthy().await;
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(serde_json::json!({
+            "status": if ok { "healthy" } else { "degraded" },
+            "storage": ok,
+            "service": st.config.service,
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
+    )
+}
+
+async fn app_config<B: Backend>(State(st): State<AppState<B>>) -> Json<ConfigResponse> {
+    Json(ConfigResponse {
+        email: st.config.email.is_some(),
+        turnstile_site_key: st.config.turnstile.as_ref().map(|t| t.site_key.clone()),
+        max_body_bytes: MAX_BODY_BYTES,
+    })
+}
+
+async fn create_secret<B: Backend>(
+    State(st): State<AppState<B>>,
+    headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
+    Json(payload): Json<CreateSecretRequest>,
+) -> Result<(StatusCode, Json<CreateSecretResponse>)> {
+    let ip = client_ip(&st.config, &headers, addr.as_deref());
+    limit(&st.backend, RateBucket::Create, &ip).await?;
+    let ttl = validate_expiration(payload.expiration)?;
+    verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+
+    let id = generate_id()?;
+    let created_at = st.backend.now();
+    let (mode, has_passphrase) = match &payload.encrypted_data {
+        EncryptedData::Classic(c) => (EncryptionMode::Classic, c.salt.is_some()),
+        EncryptedData::Pqc(p) => (EncryptionMode::Pqc, p.salt.is_some()),
+    };
+    let metadata = SecretMetadata {
+        id: id.clone(),
+        mode,
+        has_passphrase,
+        expires_at: created_at + ttl,
+        one_time: payload.one_time,
+        is_file: payload.is_file,
+        // File names and sizes stay inside the ciphertext.
+        file_name: None,
+        file_size: None,
+        created_at,
+    };
+    let stored = StoredSecret {
+        encrypted_data: payload.encrypted_data,
+        metadata,
+    };
+    let body = Bytes::from(serde_json::to_vec(&stored)?);
+    st.backend.put_secret(&stored.metadata, body).await?;
+    debug!(ttl, one_time = stored.metadata.one_time, "created secret");
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateSecretResponse {
+            id,
+            expires_at: stored.metadata.expires_at,
+            one_time: stored.metadata.one_time,
+        }),
+    ))
+}
+
+async fn live_secret<B: Backend>(backend: &B, id: &str) -> Result<SecretMetadata> {
+    match backend.secret_metadata(id).await? {
+        Some(m) if m.expires_at > backend.now() => Ok(m),
+        _ => Err(ApiError::NotFound),
+    }
+}
+
+/// Reads metadata only, so link previews and the recipient's first page load never burn a secret.
+async fn secret_status<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+) -> Result<Json<SecretStatus>> {
+    let m = live_secret(&st.backend, &id).await?;
+    Ok(Json(SecretStatus::from(&m)))
+}
+
+async fn open_secret<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    live_secret(&st.backend, &id).await?;
+    let body = st
+        .backend
+        .open_secret(&id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(json_body(body))
+}
+
+/// Emails a link to a secret. Without `key`, the link can't open the secret on its own.
+async fn email_secret<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
+    Json(payload): Json<EmailSecretRequest>,
+) -> Result<StatusCode> {
+    let (Some(email_config), Some(public_url)) = (&st.config.email, &st.config.public_url) else {
+        return Err(ApiError::Unavailable(
+            "email_unavailable",
+            "this server doesn't send email".into(),
+        ));
+    };
+    let to = payload.to.trim();
+    if !email::valid_address(to) {
+        return Err(ApiError::BadRequest(
+            "invalid_email",
+            "enter one email address".into(),
+        ));
+    }
+    if payload.key.as_deref().is_some_and(|k| !email::valid_key(k)) {
+        return Err(ApiError::BadRequest(
+            "invalid_key",
+            "the key isn't a Quantum Share key".into(),
+        ));
+    }
+    let ip = client_ip(&st.config, &headers, addr.as_deref());
+    limit(&st.backend, RateBucket::Email, &ip).await?;
+    verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+
+    let meta = live_secret(&st.backend, &id).await?;
+    if !st
+        .backend
+        .count_secret_email(&id, EMAILS_PER_SECRET)
+        .await?
+    {
+        return Err(ApiError::TooManyRequests);
+    }
+
+    let mut link = format!("{public_url}/s/{id}");
+    if let Some(key) = &payload.key {
+        link.push('#');
+        link.push_str(key);
+    }
+    let message = email::secret_message(&email::SecretEmail {
+        link: &link,
+        includes_key: payload.key.is_some(),
+        has_passphrase: meta.has_passphrase,
+        one_time: meta.one_time,
+        expires_at: meta.expires_at,
+    });
+    send_email(&st.backend, email_config, to, message).await?;
+    debug!(with_key = payload.key.is_some(), "emailed secret link");
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn create_request<B: Backend>(
+    State(st): State<AppState<B>>,
+    headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
+    Json(payload): Json<CreateRequestRequest>,
+) -> Result<(StatusCode, Json<CreateRequestResponse>)> {
+    let ip = client_ip(&st.config, &headers, addr.as_deref());
+    limit(&st.backend, RateBucket::Create, &ip).await?;
+    let ttl = validate_expiration(payload.expiration)?;
+    let key_bytes = base64_to_bytes(&payload.public_key).map_err(|_| {
+        ApiError::BadRequest("invalid_public_key", "public key is not base64url".into())
+    })?;
+    HybridPublicKey::from_bytes(&key_bytes).map_err(|_| {
+        ApiError::BadRequest(
+            "invalid_public_key",
+            "public key is not an X25519 + ML-KEM-768 key".into(),
+        )
+    })?;
+    let notify_email = match payload.notify_email.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(_) if st.config.email.is_none() => {
+            return Err(ApiError::Unavailable(
+                "email_unavailable",
+                "this server doesn't send email".into(),
+            ))
+        }
+        Some(addr) if !email::valid_address(addr) => {
+            return Err(ApiError::BadRequest(
+                "invalid_email",
+                "enter one email address".into(),
+            ))
+        }
+        Some(addr) => Some(addr.to_string()),
+    };
+    verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+
+    let id = generate_id()?;
+    let token = generate_id()?;
+    let created_at = st.backend.now();
+    let stored = StoredRequest {
+        request: RecipientRequest {
+            request_id: id.clone(),
+            public_key: payload.public_key,
+            created_at,
+            expires_at: created_at + ttl,
+        },
+        token: token.clone(),
+    };
+    st.backend.put_request(&stored, notify_email).await?;
+    debug!(ttl, "created request");
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateRequestResponse {
+            id,
+            token,
+            expires_at: stored.request.expires_at,
+        }),
+    ))
+}
+
+async fn live_request<B: Backend>(backend: &B, id: &str) -> Result<backend::RequestRecord> {
+    match backend.get_request(id).await? {
+        Some(r) if r.stored.request.expires_at > backend.now() => Ok(r),
+        _ => Err(ApiError::NotFound),
+    }
+}
+
+async fn get_request<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+) -> Result<Json<GetRequestResponse>> {
+    let record = live_request(&st.backend, &id).await?;
+    Ok(Json(GetRequestResponse {
+        public_key: record.stored.request.public_key,
+        expires_at: record.stored.request.expires_at,
+        fulfilled: record.reply.is_some(),
+        has_passphrase: record.reply.is_some_and(|r| r.has_passphrase),
+    }))
+}
+
+async fn reply_to_request<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
+    Json(payload): Json<ReplyRequest>,
+) -> Result<StatusCode> {
+    let ip = client_ip(&st.config, &headers, addr.as_deref());
+    limit(&st.backend, RateBucket::Create, &ip).await?;
+    let record = live_request(&st.backend, &id).await?;
+    let EncryptedData::Pqc(pqc) = &payload.encrypted_data else {
+        return Err(ApiError::BadRequest(
+            "invalid_payload",
+            "replies must be encrypted to the request's public key".into(),
+        ));
+    };
+    let info = ReplyInfo {
+        has_passphrase: pqc.salt.is_some(),
+    };
+    let reply = StoredReply {
+        is_file: payload.is_file,
+        has_passphrase: info.has_passphrase,
+        encrypted_data: payload.encrypted_data,
+        created_at: st.backend.now(),
+    };
+    let body = Bytes::from(serde_json::to_vec(&reply)?);
+    match st.backend.put_reply(&id, info, body).await? {
+        PutReply::Stored { notify_email } => {
+            debug!("request fulfilled");
+            if let (Some(to), Some(cfg), Some(url)) =
+                (notify_email, &st.config.email, &st.config.public_url)
+            {
+                let message = email::reply_message(
+                    &format!("{url}/request"),
+                    record.stored.request.expires_at,
+                );
+                // The reply is stored either way; a failed notice must not fail the sender.
+                if let Err(e) = send_email(&st.backend, cfg, &to, message).await {
+                    warn!(error = ?e, "reply notice not sent");
+                }
+            }
+            Ok(StatusCode::CREATED)
+        }
+        PutReply::AlreadyFulfilled => Err(ApiError::Conflict(
+            "already_fulfilled",
+            "this request already has a reply".into(),
+        )),
+        PutReply::NotFound => Err(ApiError::NotFound),
+    }
+}
+
+fn authorize(record: &backend::RequestRecord, headers: &HeaderMap) -> Result<()> {
+    match bearer_token(headers) {
+        Some(token) if tokens_match(token, &record.stored.token) => Ok(()),
+        _ => Err(ApiError::Unauthorized),
+    }
+}
+
+/// Hands the reply to the requester once, then deletes the request and its reply.
+async fn collect_reply<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let record = live_request(&st.backend, &id).await?;
+    authorize(&record, &headers)?;
+    match st.backend.take_reply(&id).await? {
+        TakeReply::Reply(body) => {
+            debug!("request collected");
+            Ok(json_body(body))
+        }
+        TakeReply::Pending => Err(ApiError::Conflict(
+            "pending",
+            "nobody has replied to this request yet".into(),
+        )),
+        TakeReply::NotFound => Err(ApiError::NotFound),
+    }
+}
+
+async fn revoke_request<B: Backend>(
+    State(st): State<AppState<B>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode> {
+    let record = live_request(&st.backend, &id).await?;
+    authorize(&record, &headers)?;
+    st.backend.delete_request(&id).await?;
+    debug!("request revoked");
+    Ok(StatusCode::NO_CONTENT)
+}

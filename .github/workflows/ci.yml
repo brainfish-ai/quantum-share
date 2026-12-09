@@ -1,0 +1,294 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'cursor/**']
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --workspace
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run clippy on the Worker for wasm32
+        run: cargo clippy -p quantum-share-worker --target wasm32-unknown-unknown -- -D warnings
+
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Run audit
+        # RUSTSEC-2026-0543: chrono is unmaintained and only reaches us through the Cloudflare
+        # `worker` crate. See deny.toml and SECURITY.md; the next step keeps it contained.
+        run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543
+      - name: Only the worker crate may depend on chrono
+        run: |
+          parents=$(cargo tree -i chrono --target all -e normal,build,dev --depth 1 --prefix none | tail -n +2 | sort -u)
+          echo "$parents"
+          test "$parents" = "worker v$(cargo pkgid -p worker | sed 's/.*@//')"
+
+  deny:
+    name: Cargo Deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Run deny
+        run: cargo deny check
+
+  e2e:
+    name: Web and E2E
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build API and CLI
+        run: cargo build -p quantum-share-api -p quantum-share-cli
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build WASM
+        working-directory: web
+        run: npm run wasm
+
+      - name: Typecheck and build web app
+        working-directory: web
+        run: npm run build
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Start mock Resend
+        run: node web/e2e/mock-resend.mjs > resend.log 2>&1 &
+
+      - name: Start API
+        env:
+          REDIS_URL: redis://127.0.0.1:6379
+          PORT: "3000"
+          # vite preview on 4173 serves the app and proxies the API.
+          PUBLIC_URL: http://127.0.0.1:4173
+          RESEND_API_KEY: test
+          RESEND_API_URL: http://127.0.0.1:4010/emails
+          # Every test comes from 127.0.0.1, so per-IP limits are off here; unit tests cover them.
+          RATE_LIMIT_CREATE_PER_MINUTE: "0"
+          RATE_LIMIT_EMAIL_PER_MINUTE: "0"
+        run: |
+          ./target/debug/quantum-share-api > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/health && exit 0; sleep 1; done
+          cat api.log; exit 1
+
+      - name: Run Playwright (desktop and mobile)
+        working-directory: web
+        env:
+          QSHARE_BIN: ${{ github.workspace }}/target/debug/qshare
+          MOCK_RESEND_URL: http://127.0.0.1:4010/emails
+        run: npx playwright test
+
+      - name: API log
+        if: always()
+        run: cat api.log || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 14
+
+  worker:
+    name: Cloudflare Worker and E2E
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack,worker-build
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            crates/quantum-share-worker/package-lock.json
+
+      - name: Build CLI
+        run: cargo build -p quantum-share-cli
+
+      - name: Build web app
+        working-directory: web
+        run: npm ci && npm run wasm && npm run build
+
+      - name: Install wrangler
+        working-directory: crates/quantum-share-worker
+        run: npm ci
+
+      - name: Build and check the Worker for staging and production
+        working-directory: crates/quantum-share-worker
+        run: |
+          npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run
+          npx wrangler deploy --dry-run --env production --outdir .wrangler/dry-run
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Start mock Resend and wrangler dev
+        working-directory: crates/quantum-share-worker
+        run: |
+          node ../../web/e2e/mock-resend.mjs > ../../resend.log 2>&1 &
+          # Local R2, Durable Objects and rate limits, simulated by Miniflare.
+          npx wrangler dev --port 8787 --ip 127.0.0.1 \
+            --var PUBLIC_URL:http://127.0.0.1:8787 \
+            --var RESEND_API_KEY:test --var RESEND_API_URL:http://127.0.0.1:4010/emails \
+            > ../../wrangler.log 2>&1 &
+          # A second instance with Cloudflare's always-pass Turnstile test keys.
+          npx wrangler dev --port 8788 --ip 127.0.0.1 --inspector-port 9330 \
+            --persist-to /tmp/wrangler-turnstile \
+            --var TURNSTILE_SITE_KEY:1x00000000000000000000AA \
+            --var TURNSTILE_SECRET_KEY:1x0000000000000000000000000000000AA \
+            > ../../wrangler-turnstile.log 2>&1 &
+          for port in 8787 8788; do
+            for i in $(seq 1 90); do curl -sf http://127.0.0.1:$port/health && break; sleep 2; done
+            curl -sf http://127.0.0.1:$port/health || { cat ../../wrangler*.log; exit 1; }
+          done
+
+      - name: Check Worker headers
+        run: |
+          set -euo pipefail
+          curl -sfI http://127.0.0.1:8787/s/some-id | tee headers.txt
+          grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
+          grep -qi "strict-transport-security: max-age=31536000" headers.txt
+          grep -qi "cache-control: no-cache" headers.txt
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/assets/missing.js)" = 404
+          curl -sfI http://127.0.0.1:8788/ | grep -qi "frame-src https://challenges.cloudflare.com"
+
+      - name: Run Playwright against the Worker (desktop and mobile)
+        working-directory: web
+        env:
+          QS_WEB_URL: http://127.0.0.1:8787
+          QSHARE_BIN: ${{ github.workspace }}/target/debug/qshare
+          MOCK_RESEND_URL: http://127.0.0.1:4010/emails
+        run: npx playwright test
+
+      - name: Run Playwright against the Worker with Turnstile
+        working-directory: web
+        env:
+          QS_WEB_URL: http://127.0.0.1:8788
+          TURNSTILE_E2E: "1"
+        run: npx playwright test e2e/turnstile.spec.ts --output test-results-turnstile
+
+      - name: Worker logs
+        if: always()
+        run: cat wrangler.log wrangler-turnstile.log || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playwright-report-worker
+          path: web/playwright-report
+          retention-days: 14
+
+  docker:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build API image
+        run: docker build --target api -t quantum-share-api:test .
+
+      - name: Build web image
+        run: docker build --target web -t quantum-share-web:test .
+
+      - name: Smoke test the stack
+        run: |
+          set -euo pipefail
+          docker run --rm quantum-share-api:test quantum-share-api --version
+          docker network create qs
+          docker run -d --name redis --network qs redis:7-alpine
+          docker run -d --name api --network qs -e REDIS_URL=redis://redis:6379 quantum-share-api:test
+          docker run -d --name web --network qs -p 8080:80 quantum-share-web:test
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/health && break; sleep 1; done
+          echo
+          # The SPA and its security headers
+          curl -sfI http://127.0.0.1:8080/s/some-id | tee headers.txt
+          grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
+          grep -qi "referrer-policy: no-referrer" headers.txt
+          curl -sf http://127.0.0.1:8080/ | grep -q "Quantum Share by Brainfish"
+          # The WASM module is served with the right type
+          wasm=$(docker exec web sh -c 'ls /usr/share/nginx/html/assets | grep "\.wasm$"')
+          curl -sfI "http://127.0.0.1:8080/assets/$wasm" | grep -qi "content-type: application/wasm"
+          # nginx proxies the API: an unknown secret is a JSON 404 from the API
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/secrets/nope)" = 404
+          # nginx accepts a 12 MB body and the API rejects it as invalid, not as too large for nginx
+          head -c 12000000 /dev/zero | tr '\0' 'a' | sed 's/^/{"encrypted_data":"/; s/$/"}/' > big.json
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' --data-binary @big.json http://127.0.0.1:8080/api/secrets)
+          echo "12 MB body -> $code"; test "$code" = 422 -o "$code" = 400
+          docker logs api
