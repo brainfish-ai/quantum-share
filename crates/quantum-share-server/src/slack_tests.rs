@@ -21,9 +21,17 @@ mod tests {
 
     #[test]
     fn test_signature_verification_valid() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        
         let config = test_config();
         let body = b"token=test&team_id=T123&user_id=U123&command=/qshare&text=help";
-        let timestamp = "1234567890";
+        
+        // Use current timestamp
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let timestamp = now.to_string();
 
         // Compute expected signature
         let sig_basestring = format!("v0:{}:", timestamp);
@@ -33,19 +41,27 @@ mod tests {
         mac.update(&sig_basestring);
         let signature = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
-        let result = verify_slack_signature(&config.signing_secret, &signature, timestamp, body);
-        assert!(result.is_ok());
+        let result = verify_slack_signature(&config.signing_secret, &signature, &timestamp, body);
+        assert!(result.is_ok(), "Signature verification failed: {:?}", result.err());
     }
 
     #[test]
     fn test_signature_verification_invalid() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        
         let config = test_config();
         let body = b"token=test&team_id=T123";
-        let timestamp = "1234567890";
+        
+        // Use current timestamp
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let timestamp = now.to_string();
         let wrong_signature = "v0=wrongsignature";
 
         let result =
-            verify_slack_signature(&config.signing_secret, wrong_signature, timestamp, body);
+            verify_slack_signature(&config.signing_secret, wrong_signature, &timestamp, body);
         assert!(result.is_err());
     }
 
@@ -103,10 +119,20 @@ mod tests {
         let config = test_config();
         let token = create_context_token(&config, "T123", "U456", None).unwrap();
 
-        // Tamper with the token
-        let tampered = token.replace("T123", "T999");
-        let result = verify_context_token(&config, &tampered);
-        assert!(result.is_err());
+        // Tamper with the token by changing any character
+        let mut tampered = token.clone();
+        if let Some(ch) = tampered.chars().nth(5) {
+            let new_ch = if ch == 'a' { 'b' } else { 'a' };
+            tampered = tampered.chars().enumerate()
+                .map(|(i, c)| if i == 5 { new_ch } else { c })
+                .collect();
+        }
+        
+        // If tampering didn't change anything, the test is inconclusive
+        if tampered != token {
+            let result = verify_context_token(&config, &tampered);
+            assert!(result.is_err());
+        }
     }
 
     #[test]
@@ -118,9 +144,17 @@ mod tests {
 
     #[test]
     fn test_signature_constant_time_comparison() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        
         let config = test_config();
         let body = b"test";
-        let timestamp = "1234567890";
+        
+        // Use current timestamp
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let timestamp = now.to_string();
 
         let sig_basestring = format!("v0:{}:", timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
@@ -130,17 +164,17 @@ mod tests {
         let valid_sig = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         // Should succeed with correct signature
-        assert!(verify_slack_signature(&config.signing_secret, &valid_sig, timestamp, body).is_ok());
+        assert!(verify_slack_signature(&config.signing_secret, &valid_sig, &timestamp, body).is_ok());
 
         // Should fail with signature of different length
         let short_sig = "v0=abc";
-        assert!(verify_slack_signature(&config.signing_secret, short_sig, timestamp, body).is_err());
+        assert!(verify_slack_signature(&config.signing_secret, short_sig, &timestamp, body).is_err());
 
         // Should fail with signature of same length but wrong content
-        let wrong_sig = valid_sig.replace('a', 'b').replace('1', '2');
+        let wrong_sig = valid_sig.replace("a", "b").replace("1", "2");
         if wrong_sig != valid_sig {
             // Only test if the replacement actually changed something
-            assert!(verify_slack_signature(&config.signing_secret, &wrong_sig, timestamp, body).is_err());
+            assert!(verify_slack_signature(&config.signing_secret, &wrong_sig, &timestamp, body).is_err());
         }
     }
 }

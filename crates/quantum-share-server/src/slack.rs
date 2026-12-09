@@ -359,11 +359,11 @@ pub fn help_text() -> &'static str {
      Learn more at https://share.brainfish.ai/security"
 }
 
-fn encode_hex(data: &[u8]) -> String {
+pub fn encode_hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-fn decode_hex(s: &str) -> Result<Vec<u8>> {
+pub fn decode_hex(s: &str) -> Result<Vec<u8>> {
     (0..s.len())
         .step_by(2)
         .map(|i| {
