@@ -23,9 +23,9 @@ pub struct ClassicEncrypted {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PqcEncrypted {
     pub mode: EncryptionMode,
-    pub ciphertext: String,          // base64
-    pub nonce: String,               // base64
-    pub ml_kem_ciphertext: String,   // base64 - ML-KEM-768 encapsulated key
+    pub ciphertext: String,              // base64
+    pub nonce: String,                   // base64
+    pub ml_kem_ciphertext: String,       // base64 - ML-KEM-768 encapsulated key
     pub ephemeral_x25519_public: String, // base64 - X25519 public key
     pub algorithm: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -37,24 +37,18 @@ pub fn base64_to_bytes(s: &str) -> Result<Vec<u8>> {
 
 /// Derive a key from a passphrase using Argon2id
 pub fn derive_key_from_passphrase(passphrase: &str, salt: &[u8]) -> Result<[u8; 32]> {
-    let params = Params::new(65536, 3, 4, Some(32))
-        .map_err(|_| Error::PassphraseDerivation)?;
-    
-    let argon2 = Argon2::new(
-        argon2::Algorithm::Argon2id,
-        argon2::Version::V0x13,
-        params,
-    );
+    let params = Params::new(65536, 3, 4, Some(32)).map_err(|_| Error::PassphraseDerivation)?;
 
-    let salt_string = SaltString::encode_b64(salt)
-        .map_err(|_| Error::PassphraseDerivation)?;
+    let argon2 = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+
+    let salt_string = SaltString::encode_b64(salt).map_err(|_| Error::PassphraseDerivation)?;
 
     let hash = argon2
         .hash_password(passphrase.as_bytes(), &salt_string)
         .map_err(|_| Error::PassphraseDerivation)?;
 
     let hash_bytes = hash.hash.ok_or(Error::PassphraseDerivation)?;
-    
+
     let mut key = [0u8; 32];
     key.copy_from_slice(hash_bytes.as_bytes());
     Ok(key)

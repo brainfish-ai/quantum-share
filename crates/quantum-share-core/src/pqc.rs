@@ -9,8 +9,8 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
 };
-use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use hybrid_array::Array;
+use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -69,13 +69,12 @@ pub fn generate_hybrid_keypair() -> Result<(HybridPublicKey, HybridSecretKey)> {
     let x25519_public = X25519PublicKey::from(&x25519_secret);
 
     // Generate ML-KEM-768 keypair from random seed
-    let ml_kem_seed: [u8; ML_KEM_SEED_SIZE] = generate_random_bytes(ML_KEM_SEED_SIZE)?
-        .try_into()
-        .unwrap();
+    let ml_kem_seed: [u8; ML_KEM_SEED_SIZE] =
+        generate_random_bytes(ML_KEM_SEED_SIZE)?.try_into().unwrap();
     let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(ml_kem_seed.into());
     let ek = dk.encapsulation_key();
     let ek_bytes = ek.to_bytes();
-    
+
     Ok((
         HybridPublicKey {
             x25519: x25519_public,
@@ -110,15 +109,16 @@ pub fn encrypt_pqc(
             expected: ML_KEM_PK_SIZE,
             got: recipient_public_key.ml_kem.len(),
         })?;
-    
+
     // Create EncapsulationKey by converting to Array and using new
     let ek_array: Array<u8, _> = (*ek_bytes).into();
-    let ek = ml_kem::EncapsulationKey::<MlKem768>::new(&ek_array)
-        .map_err(|_| Error::InvalidKeySize {
+    let ek = ml_kem::EncapsulationKey::<MlKem768>::new(&ek_array).map_err(|_| {
+        Error::InvalidKeySize {
             expected: ML_KEM_PK_SIZE,
             got: ek_bytes.len(),
-        })?;
-    
+        }
+    })?;
+
     // Generate random bytes for deterministic encapsulation
     let mut encap_rand = [0u8; 32];
     getrandom::getrandom(&mut encap_rand)
@@ -131,7 +131,10 @@ pub fn encrypt_pqc(
     let (final_key, salt) = if let Some(pass) = passphrase {
         let salt = generate_random_bytes(16)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
-        (xor_keys(&encryption_key, &passphrase_key), Some(bytes_to_base64(&salt)))
+        (
+            xor_keys(&encryption_key, &passphrase_key),
+            Some(bytes_to_base64(&salt)),
+        )
     } else {
         (encryption_key, None)
     };
@@ -161,11 +164,12 @@ pub fn decrypt_pqc(
 ) -> Result<Zeroizing<Vec<u8>>> {
     let ephemeral_public_bytes = base64_to_bytes(&encrypted.ephemeral_x25519_public)?;
     let ephemeral_public = X25519PublicKey::from(
-        <[u8; 32]>::try_from(ephemeral_public_bytes.as_slice())
-            .map_err(|_| Error::InvalidKeySize {
+        <[u8; 32]>::try_from(ephemeral_public_bytes.as_slice()).map_err(|_| {
+            Error::InvalidKeySize {
                 expected: 32,
                 got: ephemeral_public_bytes.len(),
-            })?,
+            }
+        })?,
     );
 
     let x25519_shared = secret_key.x25519.diffie_hellman(&ephemeral_public);
@@ -175,7 +179,7 @@ pub fn decrypt_pqc(
         .as_slice()
         .try_into()
         .map_err(|_| Error::InvalidCiphertext)?;
-    
+
     let ct_array: Array<u8, _> = (*ct_bytes).into();
     let ct = ml_kem::Ciphertext::<MlKem768>::from(ct_array);
     let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(secret_key.ml_kem_seed.into());
@@ -184,7 +188,9 @@ pub fn decrypt_pqc(
     let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
 
     let final_key = if let Some(pass) = passphrase {
-        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption("Missing salt for passphrase-protected data".into()))?;
+        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption(
+            "Missing salt for passphrase-protected data".into(),
+        ))?;
         let salt_bytes = base64_to_bytes(salt)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt_bytes)?;
         xor_keys(&encryption_key, &passphrase_key)
@@ -222,6 +228,5 @@ pub fn decrypt_string_pqc(
     passphrase: Option<&str>,
 ) -> Result<String> {
     let decrypted = decrypt_pqc(encrypted, secret_key, passphrase)?;
-    String::from_utf8(decrypted.to_vec())
-        .map_err(|_| Error::Decryption("Invalid UTF-8".into()))
+    String::from_utf8(decrypted.to_vec()).map_err(|_| Error::Decryption("Invalid UTF-8".into()))
 }

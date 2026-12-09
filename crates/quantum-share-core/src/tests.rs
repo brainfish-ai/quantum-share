@@ -49,11 +49,11 @@ fn test_classic_deterministic_key() {
     let key = generate_key().unwrap();
     let (encrypted1, _) = encrypt_string_classic(plaintext, Some(&key), None).unwrap();
     let (encrypted2, _) = encrypt_string_classic(plaintext, Some(&key), None).unwrap();
-    
+
     // Different nonces should produce different ciphertexts
     assert_ne!(encrypted1.ciphertext, encrypted2.ciphertext);
     assert_ne!(encrypted1.nonce, encrypted2.nonce);
-    
+
     // Both should decrypt correctly
     let decrypted1 = decrypt_string_classic(&encrypted1, &key, None).unwrap();
     let decrypted2 = decrypt_string_classic(&encrypted2, &key, None).unwrap();
@@ -65,10 +65,10 @@ fn test_classic_deterministic_key() {
 fn test_pqc_encrypt_decrypt() {
     let plaintext = "PQC secured message";
     let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-    
+
     let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
     let decrypted = decrypt_string_pqc(&encrypted, &secret_key, None).unwrap();
-    
+
     assert_eq!(plaintext, decrypted);
 }
 
@@ -77,10 +77,10 @@ fn test_pqc_with_passphrase() {
     let plaintext = "PQC with passphrase";
     let passphrase = "quantum-safe";
     let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-    
+
     let encrypted = encrypt_string_pqc(plaintext, &public_key, Some(passphrase)).unwrap();
     let decrypted = decrypt_string_pqc(&encrypted, &secret_key, Some(passphrase)).unwrap();
-    
+
     assert_eq!(plaintext, decrypted);
 }
 
@@ -88,10 +88,10 @@ fn test_pqc_with_passphrase() {
 fn test_pqc_binary_data() {
     let data = vec![255u8; 1000];
     let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-    
+
     let encrypted = encrypt_pqc(&data, &public_key, None).unwrap();
     let decrypted = decrypt_pqc(&encrypted, &secret_key, None).unwrap();
-    
+
     assert_eq!(data.as_slice(), decrypted.as_slice());
 }
 
@@ -99,10 +99,10 @@ fn test_pqc_binary_data() {
 fn test_pqc_unicode() {
     let plaintext = "🛡️ Post-quantum security! 安全";
     let (public_key, secret_key) = generate_hybrid_keypair().unwrap();
-    
+
     let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
     let decrypted = decrypt_string_pqc(&encrypted, &secret_key, None).unwrap();
-    
+
     assert_eq!(plaintext, decrypted);
 }
 
@@ -111,7 +111,7 @@ fn test_hybrid_keypair_serialization() {
     let (public_key, _) = generate_hybrid_keypair().unwrap();
     let bytes = public_key.to_bytes();
     let decoded = HybridPublicKey::from_bytes(&bytes).unwrap();
-    
+
     assert_eq!(public_key.to_bytes(), decoded.to_bytes());
 }
 
@@ -135,10 +135,10 @@ fn test_utils_base64_roundtrip() {
 fn test_passphrase_derivation() {
     let passphrase = "my-passphrase";
     let salt = generate_random_bytes(16).unwrap();
-    
+
     let key1 = derive_key_from_passphrase(passphrase, &salt).unwrap();
     let key2 = derive_key_from_passphrase(passphrase, &salt).unwrap();
-    
+
     // Same passphrase and salt should produce same key
     assert_eq!(key1, key2);
 }
@@ -147,10 +147,10 @@ fn test_passphrase_derivation() {
 fn test_serialization_classic() {
     let plaintext = "Test serialization";
     let (encrypted, _) = encrypt_string_classic(plaintext, None, None).unwrap();
-    
+
     let json = serde_json::to_string(&encrypted).unwrap();
     let deserialized: ClassicEncrypted = serde_json::from_str(&json).unwrap();
-    
+
     assert_eq!(encrypted.ciphertext, deserialized.ciphertext);
     assert_eq!(encrypted.nonce, deserialized.nonce);
 }
@@ -160,10 +160,10 @@ fn test_serialization_pqc() {
     let plaintext = "Test PQC serialization";
     let (public_key, _) = generate_hybrid_keypair().unwrap();
     let encrypted = encrypt_string_pqc(plaintext, &public_key, None).unwrap();
-    
+
     let json = serde_json::to_string(&encrypted).unwrap();
     let deserialized: PqcEncrypted = serde_json::from_str(&json).unwrap();
-    
+
     assert_eq!(encrypted.ciphertext, deserialized.ciphertext);
     assert_eq!(encrypted.ml_kem_ciphertext, deserialized.ml_kem_ciphertext);
 }

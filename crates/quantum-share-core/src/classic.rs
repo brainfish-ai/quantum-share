@@ -35,7 +35,10 @@ pub fn encrypt_classic(
     let (final_key, salt) = if let Some(pass) = passphrase {
         let salt = generate_random_bytes(16)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
-        (xor_keys(&encryption_key, &passphrase_key), Some(bytes_to_base64(&salt)))
+        (
+            xor_keys(&encryption_key, &passphrase_key),
+            Some(bytes_to_base64(&salt)),
+        )
     } else {
         (encryption_key, None)
     };
@@ -70,7 +73,9 @@ pub fn decrypt_classic(
 ) -> Result<Zeroizing<Vec<u8>>> {
     // Apply passphrase if provided
     let final_key = if let Some(pass) = passphrase {
-        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption("Missing salt for passphrase-protected data".into()))?;
+        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption(
+            "Missing salt for passphrase-protected data".into(),
+        ))?;
         let salt_bytes = base64_to_bytes(salt)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt_bytes)?;
         xor_keys(key, &passphrase_key)
@@ -113,6 +118,5 @@ pub fn decrypt_string_classic(
     passphrase: Option<&str>,
 ) -> Result<String> {
     let decrypted = decrypt_classic(encrypted, key, passphrase)?;
-    String::from_utf8(decrypted.to_vec())
-        .map_err(|_| Error::Decryption("Invalid UTF-8".into()))
+    String::from_utf8(decrypted.to_vec()).map_err(|_| Error::Decryption("Invalid UTF-8".into()))
 }

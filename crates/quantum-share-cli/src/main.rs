@@ -182,7 +182,10 @@ fn main() -> Result<()> {
             println!("URL: {}{}", api, response["url"].as_str().unwrap());
             println!("\nSecret keys (save these securely):");
             println!("ML-KEM seed: {}", bytes_to_base64(&secret_key.ml_kem_seed));
-            println!("X25519 secret: {}", bytes_to_base64(secret_key.x25519.to_bytes().as_ref()));
+            println!(
+                "X25519 secret: {}",
+                bytes_to_base64(secret_key.x25519.to_bytes().as_ref())
+            );
         }
 
         Commands::PqcSend {

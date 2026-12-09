@@ -63,7 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
     // Connect to Redis
-    let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
+    let redis_url =
+        std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string());
     info!("Connecting to Redis at {}", redis_url);
 
     let config = RedisConfig::from_url(&redis_url)?;
@@ -130,22 +131,34 @@ async fn create_secret(
     // Store encrypted data
     let data_key = format!("secret:{}:data", secret_id);
     let data_json = serde_json::to_string(&payload.encrypted_data)?;
-    
+
     // Calculate TTL
     let ttl = payload.metadata.expires_at - chrono::Utc::now().timestamp();
     if ttl > 0 {
-        let _: () = state.redis.set(&data_key, data_json, Some(Expiration::EX(ttl)), None, false).await?;
+        let _: () = state
+            .redis
+            .set(&data_key, data_json, Some(Expiration::EX(ttl)), None, false)
+            .await?;
     } else {
-        let _: () = state.redis.set(&data_key, data_json, None, None, false).await?;
+        let _: () = state
+            .redis
+            .set(&data_key, data_json, None, None, false)
+            .await?;
     }
 
     // Store metadata
     let meta_key = format!("secret:{}:meta", secret_id);
     let meta_json = serde_json::to_string(&payload.metadata)?;
     if ttl > 0 {
-        let _: () = state.redis.set(&meta_key, meta_json, Some(Expiration::EX(ttl)), None, false).await?;
+        let _: () = state
+            .redis
+            .set(&meta_key, meta_json, Some(Expiration::EX(ttl)), None, false)
+            .await?;
     } else {
-        let _: () = state.redis.set(&meta_key, meta_json, None, None, false).await?;
+        let _: () = state
+            .redis
+            .set(&meta_key, meta_json, None, None, false)
+            .await?;
     }
 
     info!("Created secret: {}", secret_id);
@@ -165,9 +178,10 @@ async fn get_secret(
 
     let data_json: Option<String> = state.redis.get(&data_key).await?;
     let meta_json: Option<String> = state.redis.get(&meta_key).await?;
-    
+
     let data_json = data_json.ok_or_else(|| AppError::BadRequest("Secret not found".into()))?;
-    let meta_json = meta_json.ok_or_else(|| AppError::BadRequest("Secret metadata not found".into()))?;
+    let meta_json =
+        meta_json.ok_or_else(|| AppError::BadRequest("Secret metadata not found".into()))?;
 
     let encrypted_data: EncryptedData = serde_json::from_str(&data_json)?;
     let metadata: SecretMetadata = serde_json::from_str(&meta_json)?;
@@ -216,7 +230,10 @@ async fn create_request(
 
     let key = format!("request:{}", request_id);
     let json = serde_json::to_string(&request)?;
-    let _: () = state.redis.set(&key, json, Some(Expiration::EX(expires_in)), None, false).await?;
+    let _: () = state
+        .redis
+        .set(&key, json, Some(Expiration::EX(expires_in)), None, false)
+        .await?;
 
     info!("Created recipient request: {}", request_id);
 
@@ -276,7 +293,10 @@ impl IntoResponse for AppError {
                     (StatusCode::NOT_FOUND, "Resource not found".to_string())
                 } else {
                     warn!("Redis error: {}", e);
-                    (StatusCode::INTERNAL_SERVER_ERROR, "Database error".to_string())
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Database error".to_string(),
+                    )
                 }
             }
             AppError::Json(e) => {

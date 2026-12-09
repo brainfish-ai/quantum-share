@@ -37,17 +37,27 @@ impl ClassicEncryptResult {
 
 /// Encrypt data in classic mode
 #[wasm_bindgen(js_name = encryptClassic)]
-pub fn encrypt_classic_js(data: &[u8], key: Option<String>, passphrase: Option<String>) -> Result<JsValue, JsValue> {
-    let key_array = key.as_ref().map(|k| {
-        let bytes = utils::base64_to_bytes(k)
-            .map_err(|e| JsValue::from_str(&format!("Invalid key: {}", e)))?;
-        let arr: [u8; 32] = bytes.as_slice().try_into()
-            .map_err(|_| JsValue::from_str("Invalid key length (expected 32 bytes)"))?;
-        Ok::<[u8; 32], JsValue>(arr)
-    }).transpose()?;
+pub fn encrypt_classic_js(
+    data: &[u8],
+    key: Option<String>,
+    passphrase: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let key_array = key
+        .as_ref()
+        .map(|k| {
+            let bytes = utils::base64_to_bytes(k)
+                .map_err(|e| JsValue::from_str(&format!("Invalid key: {}", e)))?;
+            let arr: [u8; 32] = bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| JsValue::from_str("Invalid key length (expected 32 bytes)"))?;
+            Ok::<[u8; 32], JsValue>(arr)
+        })
+        .transpose()?;
 
-    let (encrypted, encryption_key) = classic::encrypt_classic(data, key_array.as_ref(), passphrase.as_deref())
-        .map_err(|e| JsValue::from_str(&format!("Encryption failed: {}", e)))?;
+    let (encrypted, encryption_key) =
+        classic::encrypt_classic(data, key_array.as_ref(), passphrase.as_deref())
+            .map_err(|e| JsValue::from_str(&format!("Encryption failed: {}", e)))?;
 
     let encrypted_json = serde_json::to_string(&encrypted)
         .map_err(|e| JsValue::from_str(&format!("Serialization failed: {}", e)))?;
@@ -65,14 +75,20 @@ pub fn encrypt_classic_js(data: &[u8], key: Option<String>, passphrase: Option<S
 
 /// Decrypt data in classic mode
 #[wasm_bindgen(js_name = decryptClassic)]
-pub fn decrypt_classic_js(encrypted_json: &str, key: &str, passphrase: Option<String>) -> Result<Vec<u8>, JsValue> {
+pub fn decrypt_classic_js(
+    encrypted_json: &str,
+    key: &str,
+    passphrase: Option<String>,
+) -> Result<Vec<u8>, JsValue> {
     let encrypted: types::ClassicEncrypted = serde_json::from_str(encrypted_json)
         .map_err(|e| JsValue::from_str(&format!("Invalid encrypted data: {}", e)))?;
 
     let key_bytes = utils::base64_to_bytes(key)
         .map_err(|e| JsValue::from_str(&format!("Invalid key: {}", e)))?;
 
-    let key_array: [u8; 32] = key_bytes.as_slice().try_into()
+    let key_array: [u8; 32] = key_bytes
+        .as_slice()
+        .try_into()
         .map_err(|_| JsValue::from_str("Invalid key length (expected 32 bytes)"))?;
 
     let decrypted = classic::decrypt_classic(&encrypted, &key_array, passphrase.as_deref())
@@ -99,7 +115,11 @@ pub fn generate_hybrid_keypair_wasm() -> Result<JsValue, JsValue> {
 
 /// Encrypt data in PQC mode
 #[wasm_bindgen(js_name = encryptPqc)]
-pub fn encrypt_pqc_wasm(data: &[u8], public_key_b64: &str, passphrase: Option<String>) -> Result<String, JsValue> {
+pub fn encrypt_pqc_wasm(
+    data: &[u8],
+    public_key_b64: &str,
+    passphrase: Option<String>,
+) -> Result<String, JsValue> {
     let public_key_bytes = utils::base64_to_bytes(public_key_b64)
         .map_err(|e| JsValue::from_str(&format!("Invalid public key: {}", e)))?;
 
@@ -115,7 +135,12 @@ pub fn encrypt_pqc_wasm(data: &[u8], public_key_b64: &str, passphrase: Option<St
 
 /// Decrypt data in PQC mode
 #[wasm_bindgen(js_name = decryptPqc)]
-pub fn decrypt_pqc_wasm(encrypted_json: &str, ml_kem_seed_b64: &str, x25519_secret_b64: &str, passphrase: Option<String>) -> Result<Vec<u8>, JsValue> {
+pub fn decrypt_pqc_wasm(
+    encrypted_json: &str,
+    ml_kem_seed_b64: &str,
+    x25519_secret_b64: &str,
+    passphrase: Option<String>,
+) -> Result<Vec<u8>, JsValue> {
     let encrypted: types::PqcEncrypted = serde_json::from_str(encrypted_json)
         .map_err(|e| JsValue::from_str(&format!("Invalid encrypted data: {}", e)))?;
 
@@ -125,10 +150,14 @@ pub fn decrypt_pqc_wasm(encrypted_json: &str, ml_kem_seed_b64: &str, x25519_secr
     let x25519_secret_bytes = utils::base64_to_bytes(x25519_secret_b64)
         .map_err(|e| JsValue::from_str(&format!("Invalid X25519 secret: {}", e)))?;
 
-    let ml_kem_seed: [u8; 64] = ml_kem_seed_bytes.as_slice().try_into()
+    let ml_kem_seed: [u8; 64] = ml_kem_seed_bytes
+        .as_slice()
+        .try_into()
         .map_err(|_| JsValue::from_str("Invalid ML-KEM seed length"))?;
 
-    let x25519_secret_array: [u8; 32] = x25519_secret_bytes.as_slice().try_into()
+    let x25519_secret_array: [u8; 32] = x25519_secret_bytes
+        .as_slice()
+        .try_into()
         .map_err(|_| JsValue::from_str("Invalid X25519 secret length"))?;
 
     use x25519_dalek::StaticSecret;
@@ -146,8 +175,7 @@ pub fn decrypt_pqc_wasm(encrypted_json: &str, ml_kem_seed_b64: &str, x25519_secr
 /// Generate a random ID
 #[wasm_bindgen(js_name = generateId)]
 pub fn generate_id_wasm() -> Result<String, JsValue> {
-    utils::generate_id()
-        .map_err(|e| JsValue::from_str(&format!("ID generation failed: {}", e)))
+    utils::generate_id().map_err(|e| JsValue::from_str(&format!("ID generation failed: {}", e)))
 }
 
 #[cfg(test)]
