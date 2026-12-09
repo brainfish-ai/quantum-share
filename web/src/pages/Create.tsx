@@ -7,7 +7,9 @@ import { encodeText, packFile } from '../lib/envelope';
 import { formatTime, isEmail, secretLink } from '../lib/format';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
-import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner, TextInput } from '../components/ui';
+import { IsoScene } from '../components/IsoScene';
+import { Why } from '../components/Why';
+import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
 
 type Mode = 'text' | 'file';
 
@@ -23,7 +25,12 @@ interface Created {
 export default function CreatePage({ mode }: { mode: Mode }) {
   const [created, setCreated] = useState<Created | null>(null);
   if (created) return <Result created={created} onReset={() => setCreated(null)} />;
-  return <CreateForm key={mode} mode={mode} onCreated={setCreated} />;
+  return (
+    <div className="space-y-10">
+      <CreateForm key={mode} mode={mode} onCreated={setCreated} />
+      <Why />
+    </div>
+  );
 }
 
 function ModeTabs({ mode }: { mode: Mode }) {
@@ -102,8 +109,12 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
 
   return (
     <Card>
-      <Heading>{mode === 'text' ? 'Send a secret' : 'Send a file'}</Heading>
-      <p className="mt-2 text-ink-subtle">Encrypted in your browser. The server only stores ciphertext it can't read.</p>
+      <PageHead
+        title={mode === 'text' ? 'Send a secret' : 'Send a file'}
+        scene={<IsoScene state={busy ? 'sealing' : 'idle'} item={mode} />}
+      >
+        Encrypted in your browser. The server only stores ciphertext it can't read.
+      </PageHead>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         <ModeTabs mode={mode} />
         {mode === 'text' ? (
@@ -173,6 +184,7 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
 
 function Result({ created, onReset }: { created: Created; onReset: () => void }) {
   const [separate, setSeparate] = useState(false);
+  const [emailed, setEmailed] = useState(0);
   const full = secretLink(created.id, created.key);
   const facts = [
     { icon: <Clock aria-hidden className="size-4" />, text: `Deleted ${formatTime(created.expiresAt)}` },
@@ -184,8 +196,13 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
 
   return (
     <Card>
-      <Heading focus>{created.isFile ? 'Your file is encrypted' : 'Your secret is encrypted'}</Heading>
-      <p className="mt-2 text-ink-subtle">Send this link to the recipient. It's the only way to open the secret.</p>
+      <PageHead
+        focus
+        title={created.isFile ? 'Your file is encrypted' : 'Your secret is encrypted'}
+        scene={<IsoScene state={emailed ? 'emailed' : 'sent'} replay={emailed} item={created.isFile ? 'file' : 'text'} />}
+      >
+        Send this link to the recipient. It's the only way to open the secret.
+      </PageHead>
       <div className="mt-6 space-y-6">
         <Facts items={facts} />
         <CopyField label="Link" value={full} primary testId="secret-link" />
@@ -220,7 +237,7 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
             )}
           </div>
 
-          <EmailLink created={created} />
+          <EmailLink created={created} onSent={() => setEmailed((n) => n + 1)} />
         </div>
 
         <div className="border-t border-line pt-6">
@@ -233,7 +250,7 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
   );
 }
 
-function EmailLink({ created }: { created: Created }) {
+function EmailLink({ created, onSent }: { created: Created; onSent: () => void }) {
   const config = useServerConfig();
   const human = useHumanCheck(config?.email ? config.turnstile_site_key : null);
   const [open, setOpen] = useState(false);
@@ -260,6 +277,7 @@ function EmailLink({ created }: { created: Created }) {
         .emailSecret(created.id, { to: address, ...(withKey ? { key: created.key } : {}) }, await human.headers())
         .finally(human.reset);
       setSent({ to: address, withKey });
+      onSent();
       setTo('');
       setWithKey(false);
     } catch (err) {

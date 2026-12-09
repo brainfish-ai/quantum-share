@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { Card, Heading } from '../components/ui';
+import { IsoScene } from '../components/IsoScene';
+import { Card, PageHead } from '../components/ui';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -18,11 +19,10 @@ const Code = ({ children }: { children: ReactNode }) => (
 export default function HowItWorksPage() {
   return (
     <Card className="max-w-3xl">
-      <Heading>How it works</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead title="How it works" scene={<IsoScene state="locked" />}>
         Quantum Share encrypts in your browser and stores only the ciphertext. Here's what happens to a secret and
         what the server can see.
-      </p>
+      </PageHead>
       <div className="mt-8 space-y-8">
         <Section title="Sending a secret">
           <ol className="list-decimal space-y-2 pl-5">

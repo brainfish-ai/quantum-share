@@ -15,7 +15,8 @@ import {
   type StoredRequest,
 } from '../lib/requests';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
-import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner, TextInput } from '../components/ui';
+import { IsoScene } from '../components/IsoScene';
+import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
 import { Revealed, type Opened } from './Open';
 
 type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown';
@@ -129,11 +130,10 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
 
   return (
     <Card>
-      <Heading>Request a secret</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead title="Request a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} />}>
         Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
         a post-quantum key that only this browser holds, so nobody else can read the reply, including us.
-      </p>
+      </PageHead>
       <form onSubmit={submit} className="mt-6 space-y-6">
         <ExpiryPicker value={expiration} onChange={setExpiration} legend="Link works for" />
         <details className="group rounded-md border border-line p-4 text-sm">
@@ -188,8 +188,9 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
 function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
   return (
     <Card>
-      <Heading focus>Your request link is ready</Heading>
-      <p className="mt-2 text-ink-subtle">Send it to the person who has the secret. It accepts one reply.</p>
+      <PageHead focus title="Your request link is ready" scene={<IsoScene state="sent" />}>
+        Send it to the person who has the secret. It accepts one reply.
+      </PageHead>
       <div className="mt-6 space-y-6">
         <Facts
           items={[
@@ -385,6 +386,7 @@ export function RequestDetailPage() {
       <Revealed
         opened={opened}
         title={opened.kind === 'file' ? 'They sent you a file' : 'They sent you a secret'}
+        scene="burning"
         notice={
           <Alert tone="warning" title="Deleted from the server">
             {opened.kind === 'file' ? 'Save the file now.' : 'Copy it now.'} The reply can't be opened again.
@@ -455,10 +457,9 @@ export function RequestDetailPage() {
 
   return (
     <Card>
-      <Heading>Someone replied to your request</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead title="Someone replied to your request" scene={<IsoScene state={busy ? 'unlocking' : 'locked'} />}>
         It's decrypted here with the key in this browser, then deleted from the server.
-      </p>
+      </PageHead>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         {status.has_passphrase && (
           <PasswordInput

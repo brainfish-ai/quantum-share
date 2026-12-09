@@ -5,7 +5,8 @@ import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { formatTime, groupFingerprint } from '../lib/format';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
-import { Alert, Card, Checkbox, Heading, PasswordInput, Spinner } from '../components/ui';
+import { IsoScene } from '../components/IsoScene';
+import { Alert, Card, Checkbox, PageHead, PasswordInput, Spinner } from '../components/ui';
 import { Gone } from './Open';
 
 type LoaderData = { id: string; status: RequestStatus; fingerprint: string } | { id: string; gone: true };
@@ -86,11 +87,10 @@ function ReplyForm({
 
   return (
     <Card>
-      <Heading>Someone asked you for a secret</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead title="Someone asked you for a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} item={mode} />}>
         What you enter is encrypted in your browser for the person who sent you this link. Only their browser can
         decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.
-      </p>
+      </PageHead>
 
       <div className="mt-6" data-testid={`fingerprint-${check}`}>
         {check === 'match' && (
@@ -159,11 +159,10 @@ function ReplyForm({
 function Sent() {
   return (
     <Card>
-      <Heading focus>Sent</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead focus title="Sent" scene={<IsoScene state="sent" />}>
         Your reply is encrypted and waiting for them. Only the browser that made the request can open it, and it's
         deleted once they do. You can close this page.
-      </p>
+      </PageHead>
       <Link to="/" className="btn-secondary mt-6">
         Send a secret
       </Link>
