@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { decryptString, base64UrlToBytes } from '@quantum-share/crypto';
-import type { ClassicEncrypted } from '@quantum-share/crypto';
+import { decryptClassic } from '../crypto';
 
 interface DecryptSecretProps {
   secretId: string;

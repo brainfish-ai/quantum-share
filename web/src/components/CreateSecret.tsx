@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { encryptString, bytesToBase64Url } from '@quantum-share/crypto';
+import { encryptClassic, generateId } from '../crypto';
 
 interface CreateSecretProps {
   mode: 'classic' | 'pqc';
