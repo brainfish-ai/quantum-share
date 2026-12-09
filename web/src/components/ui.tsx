@@ -208,6 +208,55 @@ export function Checkbox({
   );
 }
 
+export function TextInput({
+  label,
+  value,
+  onChange,
+  type = 'text',
+  hint,
+  error,
+  autoComplete,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: 'text' | 'email';
+  hint?: string;
+  error?: string;
+  autoComplete?: string;
+}) {
+  const id = useId();
+  const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ') || undefined;
+  return (
+    <div>
+      <label htmlFor={id} className="label">
+        {label}
+      </label>
+      <input
+        id={id}
+        type={type}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete={autoComplete}
+        spellCheck={false}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        className="field"
+      />
+      {error && (
+        <p id={`${id}-error`} className="mt-1.5 text-sm font-medium text-danger-ink">
+          {error}
+        </p>
+      )}
+      {hint && (
+        <p id={`${id}-hint`} className="hint">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function PasswordInput({
   label,
   value,

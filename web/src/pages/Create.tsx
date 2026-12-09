@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { ChevronDown, Clock, Flame, KeyRound, Repeat } from 'lucide-react';
+import { ChevronDown, Clock, Flame, KeyRound, Mail, Repeat } from 'lucide-react';
 import { api, ApiError, type Expiration } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
-import { formatTime, secretLink } from '../lib/format';
+import { formatTime, isEmail, secretLink } from '../lib/format';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
-import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner } from '../components/ui';
+import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
+import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner, TextInput } from '../components/ui';
 
 type Mode = 'text' | 'file';
 
@@ -53,6 +54,8 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
   const [passphrase, setPassphrase] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState<null | 'encrypting' | 'uploading'>(null);
+  const config = useServerConfig();
+  const human = useHumanCheck(config?.turnstile_site_key);
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -71,12 +74,17 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
       const pass = usePassphrase ? passphrase : undefined;
       const { encrypted, key } = await crypto.encryptClassic(data, pass);
       setBusy('uploading');
-      const res = await api.createSecret({
-        encrypted_data: JSON.parse(encrypted),
-        expiration,
-        one_time: oneTime,
-        is_file: mode === 'file',
-      });
+      const res = await api
+        .createSecret(
+          {
+            encrypted_data: JSON.parse(encrypted),
+            expiration,
+            one_time: oneTime,
+            is_file: mode === 'file',
+          },
+          await human.headers(),
+        )
+        .finally(human.reset);
       onCreated({
         id: res.id,
         key,
@@ -136,6 +144,7 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
           )}
         </div>
 
+        {human.element}
         {errors.form && <Alert tone="danger" title="Couldn't create the link">{errors.form}</Alert>}
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -187,27 +196,31 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
           </Alert>
         )}
 
-        <div>
-          <button
-            type="button"
-            className="btn-ghost -ml-3"
-            aria-expanded={separate}
-            aria-controls="separate-key"
-            onClick={() => setSeparate((v) => !v)}
-          >
-            Send link and key separately
-            <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
-          </button>
-          {separate && (
-            <div id="separate-key" className="mt-3 space-y-4 rounded-md border border-line p-4">
-              <p className="text-sm text-ink-subtle">
-                Send these over two different channels, such as email and chat. Someone needs both to open the
-                secret.
-              </p>
-              <CopyField label="Link without key" value={secretLink(created.id)} testId="short-link" />
-              <CopyField label="Decryption key" value={created.key} testId="decryption-key" />
-            </div>
-          )}
+        <div className="space-y-2">
+          <div>
+            <button
+              type="button"
+              className="btn-ghost -ml-3"
+              aria-expanded={separate}
+              aria-controls="separate-key"
+              onClick={() => setSeparate((v) => !v)}
+            >
+              Send link and key separately
+              <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
+            </button>
+            {separate && (
+              <div id="separate-key" className="mt-3 space-y-4 rounded-md border border-line p-4">
+                <p className="text-sm text-ink-subtle">
+                  Send these over two different channels, such as email and chat. Someone needs both to open the
+                  secret.
+                </p>
+                <CopyField label="Link without key" value={secretLink(created.id)} testId="short-link" />
+                <CopyField label="Decryption key" value={created.key} testId="decryption-key" />
+              </div>
+            )}
+          </div>
+
+          <EmailLink created={created} />
         </div>
 
         <div className="border-t border-line pt-6">
@@ -217,5 +230,95 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
         </div>
       </div>
     </Card>
+  );
+}
+
+function EmailLink({ created }: { created: Created }) {
+  const config = useServerConfig();
+  const human = useHumanCheck(config?.email ? config.turnstile_site_key : null);
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState('');
+  const [withKey, setWithKey] = useState(false);
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<{ to: string; withKey: boolean } | null>(null);
+
+  if (!config?.email) return null;
+
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const address = to.trim();
+    if (!isEmail(address)) {
+      setError('Enter one email address, like name@example.com.');
+      return;
+    }
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api
+        .emailSecret(created.id, { to: address, ...(withKey ? { key: created.key } : {}) }, await human.headers())
+        .finally(human.reset);
+      setSent({ to: address, withKey });
+      setTo('');
+      setWithKey(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't send the email. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const keyElsewhere = created.hasPassphrase ? 'the key and the passphrase' : 'the key';
+
+  return (
+    <div>
+      <button
+        type="button"
+        className="btn-ghost -ml-3"
+        aria-expanded={open}
+        aria-controls="email-link"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Mail aria-hidden className="size-4" />
+        Email the link
+        <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <form id="email-link" onSubmit={send} noValidate className="mt-3 space-y-4 rounded-md border border-line p-4">
+          <p className="text-sm text-ink-subtle">
+            We email the link without its key, so the email alone can't open the secret. Send {keyElsewhere} another
+            way, such as chat or a call.
+          </p>
+          <TextInput label="Recipient's email" type="email" value={to} onChange={setTo} autoComplete="email" />
+          <Checkbox
+            checked={withKey}
+            onChange={setWithKey}
+            label="Put the key in the email too"
+            hint="Not recommended. The whole link then goes through our server and our email provider."
+          />
+          {withKey && (
+            <Alert tone="warning" title="Anyone who can read this email can open the secret">
+              The key passes through our server, our email provider and the recipient's mailbox. Only do this if a
+              second channel isn't possible.
+              {created.hasPassphrase && ' The passphrase is never emailed, so they still need it from you.'}
+            </Alert>
+          )}
+          {human.element}
+          {error && <Alert tone="danger">{error}</Alert>}
+          {sent && (
+            <Alert tone="success" title={`Sent to ${sent.to}`}>
+              {sent.withKey
+                ? "The email has the full link. We don't keep the address."
+                : `Now send them ${keyElsewhere}. We don't keep the address.`}
+            </Alert>
+          )}
+          {sent && !sent.withKey && <CopyField label="Decryption key" value={created.key} testId="email-key" />}
+          <button type="submit" className="btn-secondary" disabled={busy}>
+            {busy ? <Spinner label="Sending" /> : 'Send email'}
+          </button>
+        </form>
+      )}
+    </div>
   );
 }

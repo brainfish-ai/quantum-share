@@ -4,7 +4,7 @@ import { Clock, Download, Fingerprint, Trash2, Upload } from 'lucide-react';
 import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, unpackFile } from '../lib/envelope';
-import { formatTime, groupFingerprint, requestLink } from '../lib/format';
+import { formatTime, groupFingerprint, isEmail, requestLink } from '../lib/format';
 import {
   addRequest,
   isKeyFile,
@@ -14,7 +14,8 @@ import {
   updateRequest,
   type StoredRequest,
 } from '../lib/requests';
-import { Alert, Card, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner } from '../components/ui';
+import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
+import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PasswordInput, Spinner, TextInput } from '../components/ui';
 import { Revealed, type Opened } from './Open';
 
 type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown';
@@ -81,14 +82,32 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
   const [expiration, setExpiration] = useState<Expiration>(86400);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [notify, setNotify] = useState(false);
+  const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState<string>();
+  const config = useServerConfig();
+  const human = useHumanCheck(config?.turnstile_site_key);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
+    const address = email.trim();
+    const badEmail =
+      notify && !isEmail(address)
+        ? 'Enter one email address, like name@example.com.'
+        : undefined;
+    setEmailError(badEmail);
+    if (badEmail) return;
     setBusy(true);
     setError(undefined);
     try {
       const kp = await crypto.generateKeypair();
-      const res = await api.createRequest({ public_key: kp.publicKey, expiration });
+      const res = await api
+        .createRequest(
+          { public_key: kp.publicKey, expiration, ...(notify ? { notify_email: address } : {}) },
+          await human.headers(),
+        )
+        .finally(human.reset);
       const stored: StoredRequest = {
         server: window.location.origin,
         id: res.id,
@@ -131,6 +150,32 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
             </p>
           </div>
         </details>
+        {config?.email && (
+          <div className="space-y-4">
+            <Checkbox
+              checked={notify}
+              onChange={(v) => {
+                setNotify(v);
+                if (!v) setEmailError(undefined);
+              }}
+              label="Email me when someone replies"
+              hint="One email saying a reply is waiting. It doesn't contain the reply, and we delete the address once it's sent."
+            />
+            {notify && (
+              <div className="pl-8">
+                <TextInput
+                  label="Your email"
+                  type="email"
+                  value={email}
+                  onChange={setEmail}
+                  autoComplete="email"
+                  error={emailError}
+                />
+              </div>
+            )}
+          </div>
+        )}
+        {human.element}
         {error && <Alert tone="danger" title="Couldn't create the request">{error}</Alert>}
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
           {busy ? <Spinner label="Creating keys" /> : 'Create request link'}

@@ -16,3 +16,6 @@ export function secretLink(id: string, key?: string): string {
 export function requestLink(id: string, fingerprint: string): string {
   return `${window.location.origin}/r/${id}#${fingerprint}`;
 }
+
+/** One plain address. The server checks again; this only catches typos early. */
+export const isEmail = (s: string) => /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(s);

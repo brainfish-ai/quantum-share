@@ -82,10 +82,25 @@ export default function HowItWorksPage() {
             <li>The ciphertext, which it can't decrypt.</li>
             <li>When it expires, whether it opens once, whether it needs a passphrase, and whether it's a file.</li>
             <li>For requests, the public key and a token that lets the requester collect the reply.</li>
+            <li>If you ask to be emailed about a reply, your address, until that email is sent.</li>
           </ul>
           <p>
             It never receives the key, the passphrase, the file name or the content. Everything is deleted when it
             expires: after 1 hour, 1 day or 1 week.
+          </p>
+        </Section>
+
+        <Section title="Email">
+          <p>
+            If you email a link from here, the email has the link without its key, so it can't open the secret by
+            itself. You send the key another way. You can choose to put the key in the email, but then it passes
+            through our server, our email provider and the recipient's mailbox, so anyone who can read that email can
+            open the secret.
+          </p>
+          <p>
+            A request can email you when its reply arrives. That email only says a reply is waiting. We don't keep
+            addresses after sending: a request's address is deleted when the notice goes out, or when the request
+            ends if nobody replies.
           </p>
         </Section>
 

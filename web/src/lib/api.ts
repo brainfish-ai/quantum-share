@@ -69,19 +69,28 @@ const post = <T>(path: string, body?: unknown, headers?: Record<string, string>)
   request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}), headers });
 
 export const api = {
-  createSecret: (body: {
-    encrypted_data: unknown;
-    expiration: Expiration;
-    one_time: boolean;
-    is_file: boolean;
-  }) => post<{ id: string; expires_at: number; one_time: boolean }>('/api/secrets', body),
+  createSecret: (
+    body: {
+      encrypted_data: unknown;
+      expiration: Expiration;
+      one_time: boolean;
+      is_file: boolean;
+    },
+    headers?: Record<string, string>,
+  ) => post<{ id: string; expires_at: number; one_time: boolean }>('/api/secrets', body, headers),
 
   secretStatus: (id: string) => request<SecretStatus>(`/api/secrets/${encodeURIComponent(id)}`),
 
   openSecret: (id: string) => post<OpenedSecret>(`/api/secrets/${encodeURIComponent(id)}/open`),
 
-  createRequest: (body: { public_key: string; expiration: Expiration }) =>
-    post<{ id: string; token: string; expires_at: number }>('/api/requests', body),
+  /** Without `key`, the email carries a link that can't open the secret on its own. */
+  emailSecret: (id: string, body: { to: string; key?: string }, headers?: Record<string, string>) =>
+    post<null>(`/api/secrets/${encodeURIComponent(id)}/email`, body, headers),
+
+  createRequest: (
+    body: { public_key: string; expiration: Expiration; notify_email?: string },
+    headers?: Record<string, string>,
+  ) => post<{ id: string; token: string; expires_at: number }>('/api/requests', body, headers),
 
   requestStatus: (id: string) => request<RequestStatus>(`/api/requests/${encodeURIComponent(id)}`),
 
