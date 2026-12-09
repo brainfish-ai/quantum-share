@@ -9,4 +9,15 @@ coverage/
 .turbo
 .vercel
 *.tsbuildinfo
-target/
+
+# Rust build artifacts
+/target/
+**/target/
+
+# Web build artifacts
+web/node_modules/
+web/dist/
+
+# WASM build artifacts
+pkg/
+crates/*/pkg/
