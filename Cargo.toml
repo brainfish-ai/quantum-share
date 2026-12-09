@@ -4,6 +4,7 @@ members = [
     "crates/quantum-share-wasm",
     "crates/quantum-share-api",
     "crates/quantum-share-cli",
+    "crates/quantum-share-server",
 ]
 resolver = "2"
 
@@ -38,3 +39,4 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+
