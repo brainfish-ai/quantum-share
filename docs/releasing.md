@@ -85,6 +85,10 @@ The Cloudflare secrets, `CLOUDFLARE_SAAS_ZONE` and the DNS records are in
    **Production**, approve the deployment.
 5. Check https://share.brainfish.ai and the release page.
 
+The first release is `1.0.0`. Its changelog starts after the merge of pull request #1
+(`bootstrap-sha` in `release-please-config.json`), because older commit messages describe work that was later
+undone. Add a short summary of 1.0 to the top of its changelog in the release pull request.
+
 To choose the version yourself, add a `Release-As: 2.0.0` footer to a commit on `main`. The release pull request
 then uses that version.
 

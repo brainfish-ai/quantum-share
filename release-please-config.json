@@ -4,6 +4,7 @@
   "include-component-in-tag": false,
   "include-v-in-tag": true,
   "initial-version": "1.0.0",
+  "bootstrap-sha": "90ede41320926c9958cae6754490da55f46a3886",
   "pull-request-title-pattern": "chore: release ${version}",
   "pull-request-header": "Merging this pull request tags the release, publishes the CLI and Docker images, and deploys share.brainfish.ai after approval. See docs/releasing.md.",
   "changelog-sections": [
