@@ -1,5 +1,10 @@
-node_modules
-dist
+target
+**/node_modules
+**/dist
+**/pkg
+web/src/wasm
+web/test-results
+web/playwright-report
 build
 .git
 .github
@@ -8,9 +13,5 @@ build
 *.log
 .DS_Store
 coverage
-.turbo
-.vercel
 *.tsbuildinfo
-README.md
-CONTRIBUTING.md
-SECURITY.md
+dump.rdb
