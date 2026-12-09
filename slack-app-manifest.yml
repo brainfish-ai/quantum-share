@@ -44,6 +44,7 @@ features:
     always_online: true
   slash_commands:
     - command: /qshare
+      url: https://share.brainfish.ai/slack/command
       description: Share a secret or request one securely
       usage_hint: "[optional: @user or 'request @user']"
       should_escape: false
@@ -55,6 +56,8 @@ oauth_config:
     bot:
       - commands
       - chat:write
+      - chat:write.public
+      - im:write
       - users:read
 
 settings:
@@ -67,4 +70,4 @@ settings:
     is_enabled: false
   org_deploy_enabled: false
   socket_mode_enabled: false
-  token_rotation_enabled: true
+  token_rotation_enabled: false

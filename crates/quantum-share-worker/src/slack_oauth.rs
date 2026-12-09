@@ -1,15 +1,14 @@
 //! Worker-specific OAuth handler for Slack
 
 use quantum_share_server::{
-    backend::Result,
     error::ApiError,
-    slack::{encrypt_token, WorkspaceInstall},
-    slack_routes::{create_oauth_callback_success_page, OAuthCallback, SlackState},
+    slack::{encrypt_token, router_support::SlackBackend, WorkspaceInstall, OAuthCallback},
+    slack_routes::{create_oauth_callback_success_page, SlackState},
 };
 use axum::{
     extract::{Query, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::IntoResponse,
 };
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,7 +37,20 @@ struct OAuthTeam {
 pub async fn oauth_callback(
     State(state): State<SlackState<WorkerBackend>>,
     Query(params): Query<OAuthCallback>,
-) -> Result<Response> {
+) -> impl IntoResponse {
+    match oauth_callback_inner(state, params).await {
+        Ok(html) => html.into_response(),
+        Err(e) => {
+            warn!(error = ?e, "OAuth callback failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, "OAuth installation failed").into_response()
+        }
+    }
+}
+
+async fn oauth_callback_inner(
+    state: SlackState<WorkerBackend>,
+    params: OAuthCallback,
+) -> Result<String, ApiError> {
     // Exchange code for access token using Worker's Fetch API
     let form_data = format!(
         "client_id={}&client_secret={}&code={}",
@@ -86,33 +98,32 @@ pub async fn oauth_callback(
         ));
     }
 
-    let token = data.access_token.ok_or_else(|| {
-        ApiError::BadRequest("oauth_failed", "no access token returned".into())
-    })?;
     let team = data.team.ok_or_else(|| {
-        ApiError::BadRequest("oauth_failed", "no team info returned".into())
+        ApiError::Unavailable("oauth_failed", "missing team data".into())
+    })?;
+    let token = data.access_token.ok_or_else(|| {
+        ApiError::Unavailable("oauth_failed", "missing access token".into())
     })?;
     let bot_user_id = data.bot_user_id.ok_or_else(|| {
-        ApiError::BadRequest("oauth_failed", "no bot user ID returned".into())
+        ApiError::Unavailable("oauth_failed", "missing bot user ID".into())
     })?;
 
-    // Encrypt and store workspace install
     let encrypted_token = encrypt_token(&token, &state.config.token_encryption_key)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
 
     let install = WorkspaceInstall {
-        team_id: team.id.clone(),
+        team_id: team.id,
         team_name: team.name,
         encrypted_bot_token: encrypted_token,
-        installed_at: now,
         bot_user_id,
+        installed_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64,
     };
 
     state.backend.put_workspace_install(&install).await?;
-    debug!(team_id = %team.id, "workspace installed");
 
-    Ok(([("content-type", "text/html; charset=utf-8")], create_oauth_callback_success_page()).into_response())
+    debug!(team_id = %install.team_id, "Slack workspace installed");
+
+    Ok(create_oauth_callback_success_page())
 }

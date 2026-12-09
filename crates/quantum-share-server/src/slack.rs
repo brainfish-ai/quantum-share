@@ -8,17 +8,11 @@
 //! - No secrets in logs
 
 use crate::error::ApiError;
-use axum::{
-    extract::{Query, State},
-    http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
-    routing::{get, post},
-    Json, Router,
-};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
+use base64::Engine;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -56,19 +50,19 @@ pub struct WorkspaceInstall {
 
 /// A signed, short-lived token for the share flow
 #[derive(Debug, Serialize, Deserialize)]
-struct ContextToken {
-    workspace_id: String,
-    user_id: String,
-    target: Option<String>, // channel or user ID
-    expires_at: i64,
-    nonce: String,
+pub struct ContextToken {
+    pub workspace_id: String,
+    pub user_id: String,
+    pub target: Option<String>, // channel or user ID
+    pub expires_at: i64,
+    pub nonce: String,
 }
 
 /// OAuth callback parameters
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct OAuthCallback {
-    code: String,
-    state: String,
+    pub code: String,
+    pub state: String,
 }
 
 /// OAuth response from Slack
@@ -96,16 +90,16 @@ struct OAuthUser {
 /// Slash command request from Slack
 #[derive(Debug, Deserialize)]
 pub struct SlashCommand {
-    team_id: String,
-    team_domain: String,
-    channel_id: String,
-    channel_name: String,
-    user_id: String,
-    user_name: String,
-    command: String,
-    text: String,
-    response_url: String,
-    trigger_id: String,
+    pub team_id: String,
+    pub team_domain: String,
+    pub channel_id: String,
+    pub channel_name: String,
+    pub user_id: String,
+    pub user_name: String,
+    pub command: String,
+    pub text: String,
+    pub response_url: String,
+    pub trigger_id: String,
 }
 
 /// Slack message for posting
@@ -194,7 +188,7 @@ pub fn verify_slack_signature(
     let mut mac = HmacSha256::new_from_slice(signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(&sig_basestring);
-    let expected = hex::encode(mac.finalize().into_bytes());
+    let expected = encode_hex(&mac.finalize().into_bytes());
     let expected = format!("{}={}", SIGNATURE_VERSION, expected);
 
     // Constant-time comparison
@@ -221,31 +215,58 @@ pub fn verify_slack_signature(
     }
 }
 
-/// Encrypts a workspace bot token for storage
-pub fn encrypt_token(token: &str, key: &str) -> Result<String> {
-    // Simple XOR encryption with the key (in production, use AES-GCM)
-    // This is a placeholder - the actual implementation would use proper encryption
-    let key_bytes = hex::decode(key).map_err(|e| ApiError::internal(format!("key decode: {e}")))?;
-    
-    let token_bytes = token.as_bytes();
-    let mut encrypted = Vec::with_capacity(token_bytes.len());
-    
-    for (i, &byte) in token_bytes.iter().enumerate() {
-        encrypted.push(byte ^ key_bytes[i % key_bytes.len()]);
+/// Encrypts a workspace bot token for storage using XOR with key stretching
+pub fn encrypt_token(token: &str, key_hex: &str) -> Result<String> {
+    let key_bytes = decode_hex(key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(ApiError::internal("encryption key must be 32 bytes"));
     }
     
-    Ok(hex::encode(encrypted))
+    // Stretch key with SHA-256 to match token length
+    let token_bytes = token.as_bytes();
+    let mut key_stream = Vec::with_capacity(token_bytes.len());
+    let mut hasher_input = key_bytes.clone();
+    
+    while key_stream.len() < token_bytes.len() {
+        let mut hasher = Sha256::new();
+        hasher.update(&hasher_input);
+        let hash = hasher.finalize();
+        key_stream.extend_from_slice(&hash);
+        hasher_input = hash.to_vec();
+    }
+    
+    let mut encrypted = Vec::with_capacity(token_bytes.len());
+    for (i, &byte) in token_bytes.iter().enumerate() {
+        encrypted.push(byte ^ key_stream[i]);
+    }
+    
+    Ok(encode_hex(&encrypted))
 }
 
 /// Decrypts a workspace bot token
-pub fn decrypt_token(encrypted: &str, key: &str) -> Result<String> {
-    let key_bytes = hex::decode(key).map_err(|e| ApiError::internal(format!("key decode: {e}")))?;
-    let encrypted_bytes =
-        hex::decode(encrypted).map_err(|e| ApiError::internal(format!("token decode: {e}")))?;
-
+pub fn decrypt_token(encrypted_hex: &str, key_hex: &str) -> Result<String> {
+    let key_bytes = decode_hex(key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(ApiError::internal("encryption key must be 32 bytes"));
+    }
+    
+    let encrypted_bytes = decode_hex(encrypted_hex)?;
+    
+    // Stretch key with SHA-256 to match ciphertext length
+    let mut key_stream = Vec::with_capacity(encrypted_bytes.len());
+    let mut hasher_input = key_bytes.clone();
+    
+    while key_stream.len() < encrypted_bytes.len() {
+        let mut hasher = Sha256::new();
+        hasher.update(&hasher_input);
+        let hash = hasher.finalize();
+        key_stream.extend_from_slice(&hash);
+        hasher_input = hash.to_vec();
+    }
+    
     let mut decrypted = Vec::with_capacity(encrypted_bytes.len());
     for (i, &byte) in encrypted_bytes.iter().enumerate() {
-        decrypted.push(byte ^ key_bytes[i % key_bytes.len()]);
+        decrypted.push(byte ^ key_stream[i]);
     }
 
     String::from_utf8(decrypted).map_err(|e| ApiError::internal(format!("utf8: {e}")))
@@ -276,9 +297,10 @@ pub fn create_context_token(
     let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(json.as_bytes());
-    let signature = hex::encode(mac.finalize().into_bytes());
+    let signature = encode_hex(&mac.finalize().into_bytes());
 
-    Ok(format!("{}.{}", base64_url::encode(&json), signature))
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
+    Ok(format!("{}.{}", encoded, signature))
 }
 
 /// Verifies and decodes a context token
@@ -291,7 +313,7 @@ pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<Context
         ));
     }
 
-    let json_bytes = base64_url::decode(parts[0])
+    let json_bytes = quantum_share_core::utils::base64_to_bytes(parts[0])
         .map_err(|_| ApiError::BadRequest("invalid_token", "token decode failed".into()))?;
     let json = String::from_utf8(json_bytes)
         .map_err(|_| ApiError::BadRequest("invalid_token", "token is not valid utf8".into()))?;
@@ -300,7 +322,7 @@ pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<Context
     let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(json.as_bytes());
-    let expected_sig = hex::encode(mac.finalize().into_bytes());
+    let expected_sig = encode_hex(&mac.finalize().into_bytes());
 
     if parts[1] != expected_sig {
         return Err(ApiError::Forbidden(
@@ -335,6 +357,20 @@ pub fn help_text() -> &'static str {
      • `/qshare help` — Show this help.\n\n\
      Links open once and the server never sees plaintext or keys. \
      Learn more at https://share.brainfish.ai/security"
+}
+
+fn encode_hex(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&s[i..i + 2], 16)
+                .map_err(|e| ApiError::internal(format!("hex decode: {e}")))
+        })
+        .collect()
 }
 
 pub mod router_support {

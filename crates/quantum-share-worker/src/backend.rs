@@ -28,7 +28,7 @@ const REQUESTS: &str = "REQUESTS";
 
 #[derive(Clone)]
 pub struct WorkerBackend {
-    env: SendWrapper<Env>,
+    pub(crate) env: SendWrapper<Env>,
 }
 
 impl WorkerBackend {

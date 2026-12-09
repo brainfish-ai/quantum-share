@@ -2,8 +2,12 @@
 mod tests {
     use crate::slack::{
         create_context_token, decrypt_token, encrypt_token, verify_context_token,
-        verify_slack_signature, SlackConfig,
+        verify_slack_signature, SlackConfig, encode_hex,
     };
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    
+    type HmacSha256 = Hmac<Sha256>;
 
     fn test_config() -> SlackConfig {
         SlackConfig {
@@ -22,16 +26,12 @@ mod tests {
         let timestamp = "1234567890";
 
         // Compute expected signature
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        type HmacSha256 = Hmac<Sha256>;
-
         let sig_basestring = format!("v0:{}:", timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
         let mut mac =
             HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
-        let signature = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        let signature = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         let result = verify_slack_signature(&config.signing_secret, &signature, timestamp, body);
         assert!(result.is_ok());
@@ -56,16 +56,12 @@ mod tests {
         // Timestamp from 10 minutes ago (should be rejected)
         let old_timestamp = "1000000000";
 
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        type HmacSha256 = Hmac<Sha256>;
-
         let sig_basestring = format!("v0:{}:", old_timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
         let mut mac =
             HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
-        let signature = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        let signature = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         let result =
             verify_slack_signature(&config.signing_secret, &signature, old_timestamp, body);
@@ -126,16 +122,12 @@ mod tests {
         let body = b"test";
         let timestamp = "1234567890";
 
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        type HmacSha256 = Hmac<Sha256>;
-
         let sig_basestring = format!("v0:{}:", timestamp);
         let sig_basestring = [sig_basestring.as_bytes(), body].concat();
         let mut mac =
             HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
         mac.update(&sig_basestring);
-        let valid_sig = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        let valid_sig = format!("v0={}", encode_hex(&mac.finalize().into_bytes()));
 
         // Should succeed with correct signature
         assert!(verify_slack_signature(&config.signing_secret, &valid_sig, timestamp, body).is_ok());

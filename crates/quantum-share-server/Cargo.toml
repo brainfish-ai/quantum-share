@@ -13,11 +13,10 @@ bytes = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = "0.1"
-# Slack integration dependencies
+base64 = { workspace = true }
+# Slack integration dependencies (reusing workspace crypto)
 hmac = "0.12"
 sha2 = "0.10"
-hex = "0.4"
-base64-url = "2"
 serde_urlencoded = "0.7"
 
 [dev-dependencies]

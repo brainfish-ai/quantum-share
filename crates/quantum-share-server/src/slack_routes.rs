@@ -5,21 +5,21 @@
 use crate::{
     error::ApiError,
     slack::{
-        create_context_token, decrypt_token, encrypt_token, help_text, router_support::SlackBackend,
-        verify_context_token, verify_slack_signature, CommandResponse, OAuthCallback, SlackConfig,
-        SlashCommand, WorkspaceInstall,
+        create_context_token, help_text, router_support::SlackBackend,
+        verify_context_token, verify_slack_signature, CommandResponse, SlackConfig,
+        SlashCommand,
     },
 };
 use axum::{
     body::Bytes,
-    extract::{Query, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Form, Json,
+    Json,
 };
 use serde::{Deserialize, Serialize};
-use std::{sync::Arc, time::{SystemTime, UNIX_EPOCH}};
-use tracing::{debug, warn};
+use std::sync::Arc;
+use tracing::debug;
 
 pub use crate::backend::Result;
 
@@ -127,9 +127,8 @@ pub async fn install_page() -> impl IntoResponse {
     ([("content-type", "text/html; charset=utf-8")], html)
 }
 
-/// OAuth callback handler - must be implemented by backend with HTTP client
-pub type OAuthHandler<B> =
-    fn(State<SlackState<B>>, Query<OAuthCallback>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send>>;
+// OAuth callback handler is implemented per-backend (Worker vs self-hosted)
+// since they use different HTTP clients
 
 pub fn create_oauth_callback_success_page() -> String {
     r#"<!DOCTYPE html>
@@ -176,7 +175,7 @@ pub async fn slash_command<B: SlackBackend>(
     debug!(team_id = %command.team_id, user_id = %command.user_id, text = %command.text, "slash command");
 
     // Check if workspace is installed
-    let install = state
+    let _install = state
         .backend
         .get_workspace_install(&command.team_id)
         .await?
@@ -235,7 +234,7 @@ pub async fn slash_command<B: SlackBackend>(
 
         // Create signed context token for request flow
         let context_token =
-            create_context_token(&state.config, &command.team_id, &command.user_id, target)?;
+            create_context_token(&state.config, &command.team_id, &command.user_id, target.clone())?;
         let url = format!(
             "{}/request?slack_context={}",
             state.public_url, context_token
@@ -249,7 +248,7 @@ pub async fn slash_command<B: SlackBackend>(
 
     // Share flow: create signed context token
     let context_token =
-        create_context_token(&state.config, &command.team_id, &command.user_id, target)?;
+        create_context_token(&state.config, &command.team_id, &command.user_id, target.clone())?;
     let url = format!(
         "{}/upload?slack_context={}",
         state.public_url, context_token
