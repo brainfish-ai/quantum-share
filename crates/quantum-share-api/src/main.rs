@@ -132,10 +132,11 @@ async fn create_secret(
     let data_json = serde_json::to_string(&payload.encrypted_data)?;
 
     // Calculate TTL
-    let ttl = payload.metadata.expires_at - std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64;
+    let ttl = payload.metadata.expires_at
+        - std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
     if ttl > 0 {
         let _: () = state
             .redis
