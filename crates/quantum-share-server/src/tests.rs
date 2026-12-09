@@ -689,7 +689,7 @@ async fn rate_limit_and_turnstile() {
 }
 
 #[tokio::test]
-async fn api_responses_are_not_cached() {
+async fn api_responses_are_not_cached_or_indexed() {
     let app = router(MemoryBackend::default(), Config::default());
     let res = app
         .oneshot(
@@ -701,4 +701,5 @@ async fn api_responses_are_not_cached() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     assert_eq!(res.headers()["cache-control"], "no-store");
+    assert_eq!(res.headers()["x-robots-tag"], "noindex, nofollow");
 }

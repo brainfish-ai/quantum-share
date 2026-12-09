@@ -165,13 +165,18 @@ pub fn router<B: Backend>(backend: B, config: Config) -> Router {
         .route("/api/requests/{id}/reply", post(reply_to_request::<B>))
         .route("/api/requests/{id}/collect", post(collect_reply::<B>))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(axum::middleware::map_response(no_store))
+        .layer(axum::middleware::map_response(private))
         .with_state(state)
 }
 
-async fn no_store(mut res: Response) -> Response {
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+/// API responses are never cached and never indexed.
+async fn private(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex, nofollow"),
+    );
     res
 }
 
