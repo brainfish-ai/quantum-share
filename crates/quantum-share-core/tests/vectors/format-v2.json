@@ -1,0 +1,56 @@
+{
+  "link": {
+    "id": "cXVhbnR1bS1zaGFyZS12Mg",
+    "link_key": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "passphrase": {
+      "envelope": {
+        "algorithm": "xchacha20-poly1305",
+        "ciphertext": "jrwwrTGdFfGs43iPPCN8XWMe-VlVHrTHj1ZYBcN9FOCuBx0WwqzPHlFVFSTRIg",
+        "mode": "classic",
+        "nonce": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi",
+        "salt": "MzMzMzMzMzMzMzMzMzMzMw",
+        "v": 2
+      },
+      "is_file": true,
+      "one_time": false,
+      "passphrase": "correct horse",
+      "plaintext": "v2 link secret with passphrase",
+      "ttl_seconds": 604800
+    },
+    "plain": {
+      "envelope": {
+        "algorithm": "xchacha20-poly1305",
+        "ciphertext": "ys7i_QMwNR-KMIslVwk5hr6q6H_15tYlLMdmE1DD",
+        "mode": "classic",
+        "nonce": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi",
+        "v": 2
+      },
+      "is_file": false,
+      "one_time": true,
+      "plaintext": "v2 link secret",
+      "ttl_seconds": 3600
+    },
+    "retrieval_token": "jAbiE9dH8iTb5tY9Qnzo9G2r3zuujrx-RDZDKht805Q",
+    "retrieval_token_hash": "h7OEH-jWvl5XO-piQy2me_Z6B6hiwVu3frwTilluV88"
+  },
+  "note": "Format v2 frozen vectors. Fixed randomness: never reuse these values in real use.",
+  "request": {
+    "collect_token": "xicf8fDzVIbPuVztuidgTv5MgL6gTh_qKMHx9IJCcyo",
+    "envelope": {
+      "algorithm": "x-wing-xchacha20-poly1305",
+      "ciphertext": "Th8H-rBA55Zpu7PSO019Ajv3KFxizme30d1ZKlI3BSM",
+      "kem_ciphertext": "dm1j9jZhnSfTOEqvPhKfwHTZI5pXoSd27RkaJJvOLdbgB4GnQyvz5DTGwzCj320W-0qsY_KPERidR6EwRtsXlwrRAtCdK7dXRWKl66egP1qsH5G9cVsgWyKE5eDzdq31nA2_HVvYTZvy-UxNdZjlXKL7mQwVDLucQS6mwJMGahBBX7LANuvr_XyqUEDZiidzREm_XVF8bsVSYoQOix8uF0PgAiKOLUEemx_8UD59SgktGuGtGM7ofD0r9cERPZcu2B9ZPigf8FTStRJ5hVqTXTZY4hhAZgVB9AQU-pVHpYbwyrdKF3HN_4VHKPNFlgoEQeqhsGYteL4XcPcdEP22N2RQcBZ7nAbpvxfPOV1J_CCKur2VOsZARznRUt571Vae1ubu9Y7MUrdo24JRoEZXFeRfDIjZNEMIUUszHX0hJHXvGA2JId5YkYCtTlCisX-PnOkgnQqZw21BVBkaZ-ZDdOtGT6qyJ-uoViOAlT1QKIWqr064ZMRyA0igdxTJ6NgAfaGGtXH_iHq_4fRfrdshOn0733W7LM8qY2a0Dg1J509wC9akRwsZL3SbbgKhrcUeDrCVGSLq8WKZ9Cb9LZwqNij04DTfj0Vk3m7CePbTablVb_bFO7bCA29BqU551m5zhPhhGnw84uN3Z9LFlUwBHYmHpj9U7c6hyRyJRhZ-HL52YPMEuJlG9E3vwxL8isme2eGhAS_HoMzA_OSGMjSfoArZp0XJ4CS84cd8OvOyg_w2iuXi2MPdC-r6673WO1SuRUR_97ROR7tMOK1tZEfclZZMVz2d3kd3QgofGA9wbshMR_J1z2275xdConZw8cvTWfqD6SN55E5yjM_oARhite49R5LHoB_8PFdWVShDPhuwvyCs4sTVIUXkN5TtY1tigg2LU4l0MPpSiKjDTVasyDdMrs2RsDnDk28wbKOaSE7bjfSKNpg3ggw7a1uPDMAIUwxKctYorsAFQGJhbalQ-lA2NAA64M0VnEDW1GadMlaKCmbz-LsVlIvhjPEypEJw7VKfavgvXkPHpIPgaGlbUeWmyBHP3mpp6OMcQbNh9793gzi0WaF_uxkg0UZ-N_hxtNAxgY55Jk1y2y8HUrUh-3RTxIr5PVMCHQMb4gW3DNY75DHoioz0UcaRuV8uvpJ_-wxuKpjSzr9zJ89PY_jNEFhd9azAmEmUczmkEUnsvefrZWH4Vgxpw5sgwAsDz91bUjqMVSwajOJ6WiNvCP55_nBA4gqte83PSErysYZXOkEwmYvguKSbnyQU6_MC38K5JZ7Dq0UhRbHU1B8kq0U9bDTXODhiBUxP5HYvRzJjtbkG4Kq4IcSDeNndGtwVWlCAClXuBsrDqrGO_Niz5C37cvMMP2GwG9cVIJojeaI4aQn2XgOdvxI_3M3M1eJQ-clQZkCDFIjThceUR8CWC5LcjcOrfduW1PTr5esb-urHcmw4q2ZL2G931-Zr3ZrgeSkTqU_YszoSYAJ-S0bB9IhMZw",
+      "mode": "pqc",
+      "nonce": "ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZm",
+      "salt": "d3d3d3d3d3d3d3d3d3d3dw",
+      "v": 2
+    },
+    "fingerprint": "c247ya7wulv65weoxjegxjqtamow27m7",
+    "id": "cmVxdWVzdC1mb3ItdjIhIQ",
+    "passphrase": "battery staple",
+    "plaintext": "v2 request reply",
+    "public_key_sha3_256": "9ccceb1c2be40c047a56ccc1aafa4f28c6c04a90266cdfcef4425f3215ea8415",
+    "reply_token": "AypWb8Z91WhVoYOLOIHUlDaZiTPh1Q-Ny6rzjNMQ_N0",
+    "seed": "REREREREREREREREREREREREREREREREREREREREREQ"
+  }
+}

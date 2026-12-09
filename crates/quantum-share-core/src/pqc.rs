@@ -17,7 +17,7 @@ use crate::{
 use hybrid_array::Array;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 use x_wing::{
-    Decapsulator, DecapsulationKeyRejectNonContrib, EncapsulationKey, KeyExport, TryDecapsulate,
+    DecapsulationKeyRejectNonContrib, Decapsulator, EncapsulationKey, KeyExport, TryDecapsulate,
     TryKeyInit, CIPHERTEXT_SIZE, DECAPSULATION_KEY_SIZE, ENCAPSULATION_KEY_SIZE,
     ENCAPSULATION_RANDOMNESS_SIZE,
 };
@@ -190,8 +190,8 @@ fn decrypt_reply_v2(
     if ct_bytes.len() != CIPHERTEXT_SIZE {
         return Err(Error::InvalidCiphertext);
     }
-    let ct = x_wing::Ciphertext::try_from(ct_bytes.as_slice())
-        .map_err(|_| Error::InvalidCiphertext)?;
+    let ct =
+        x_wing::Ciphertext::try_from(ct_bytes.as_slice()).map_err(|_| Error::InvalidCiphertext)?;
     let ss = key
         .decapsulation_key()
         .try_decapsulate(&ct)
