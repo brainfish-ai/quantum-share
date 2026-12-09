@@ -1,7 +1,8 @@
 # Threat model
 
 What Quantum Share protects, from whom, and where that stops. This describes format v2; see
-[SECURITY.md](../SECURITY.md#format-versions) for v1 and how the two coexist.
+[SECURITY.md](../SECURITY.md#format-versions) for v1 and how the two coexist. For a readable walkthrough with
+diagrams, see [How Quantum Share keeps a secret](https://share.brainfish.ai/security).
 
 ## What is protected
 
