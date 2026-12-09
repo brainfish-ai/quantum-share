@@ -55,6 +55,9 @@ export default function Layout() {
             <NavLink to="/how-it-works" className={({ isActive }) => navLink(isActive)}>
               How it works
             </NavLink>
+            <NavLink to="/security" className={({ isActive }) => navLink(isActive)}>
+              Security
+            </NavLink>
           </nav>
         </div>
       </header>
@@ -82,6 +85,11 @@ export default function Layout() {
             <li>
               <NavLink to="/how-it-works" className="hover:text-ink">
                 How it works
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/security" className="hover:text-ink">
+                Security
               </NavLink>
             </li>
             <li>

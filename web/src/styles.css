@@ -350,9 +350,513 @@
   }
 }
 
+/*
+ * Article diagrams (components/Flows.tsx). Same rule as the scene: the resting style is the last
+ * frame. Animations wait, paused on their first frame, until the diagram is on screen.
+ */
+.flow-svg g {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.flow .fl-a {
+  animation-play-state: paused;
+}
+.flow[data-play] .fl-a {
+  animation-play-state: running;
+}
+
+/* Sending a link: seal, upload, the key travels in the link, open and burn. */
+.fl1-doc {
+  opacity: 0;
+  animation: fl1-doc 5s linear both;
+}
+.fl1-packet {
+  opacity: 0;
+  transform: translateX(400px);
+  animation: fl1-packet 5s ease-in-out both;
+}
+.fl1-key {
+  transform: translate(430px, 8px);
+  animation: fl1-key 5s linear both;
+}
+.fl1-ghost {
+  animation: fl1-ghost 5s linear both;
+}
+.fl1-embers {
+  opacity: 0;
+  animation: fl-embers 5s ease-out both;
+}
+.fl1-reveal {
+  animation: fl1-reveal 5s ease-out both;
+}
+@keyframes fl1-doc {
+  0%,
+  14% {
+    opacity: 1;
+  }
+  20%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes fl1-packet {
+  0%,
+  14% {
+    opacity: 0;
+    transform: translateX(0) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  40%,
+  62% {
+    opacity: 1;
+    transform: translateX(200px);
+  }
+  80% {
+    opacity: 1;
+    transform: translateX(400px);
+  }
+  86%,
+  100% {
+    opacity: 0;
+    transform: translateX(400px);
+  }
+}
+@keyframes fl1-key {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  48% {
+    transform: translate(107px, -38px);
+  }
+  53% {
+    transform: translate(215px, -49px);
+  }
+  58% {
+    transform: translate(322px, -34px);
+  }
+  64%,
+  100% {
+    opacity: 1;
+    transform: translate(430px, 8px);
+  }
+}
+@keyframes fl1-ghost {
+  0%,
+  80% {
+    opacity: 0;
+  }
+  86%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes fl-embers {
+  0%,
+  78% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  82% {
+    opacity: 1;
+  }
+  96%,
+  100% {
+    opacity: 0;
+    transform: translateY(-22px);
+  }
+}
+@keyframes fl1-reveal {
+  0%,
+  84% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  92%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Requesting a secret: key pair, fingerprint in the link, check, encapsulate, decrypt, delete. */
+.fl2-seed {
+  opacity: 0;
+  animation: fl2-seed 6s linear both;
+}
+.fl2-seed-gone {
+  animation: fl2-seed-gone 6s linear both;
+}
+.fl2-pk {
+  transform: translateX(188px);
+  animation: fl2-pk 6s ease-in-out both;
+}
+.fl2-fp {
+  transform: translate(430px, 8px);
+  animation: fl2-fp 6s linear both;
+}
+.fl2-pk2 {
+  opacity: 0;
+  transform: translateX(188px);
+  animation: fl2-pk2 6s ease-in-out both;
+}
+.fl2-check {
+  animation: fl-pop 6s ease-out both;
+}
+.fl2-ct {
+  opacity: 0;
+  transform: translateX(-400px);
+  animation: fl2-ct 6s ease-in-out both;
+}
+.fl2-reveal {
+  animation: fl2-reveal 6s ease-out both;
+}
+@keyframes fl2-seed {
+  0%,
+  86% {
+    opacity: 1;
+  }
+  94%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes fl2-seed-gone {
+  0%,
+  88% {
+    opacity: 0;
+  }
+  96%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes fl2-pk {
+  0%,
+  4% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  8% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  24%,
+  100% {
+    opacity: 1;
+    transform: translateX(188px);
+  }
+}
+@keyframes fl2-fp {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  19% {
+    transform: translate(107px, -38px);
+  }
+  24% {
+    transform: translate(215px, -49px);
+  }
+  29% {
+    transform: translate(322px, -34px);
+  }
+  34%,
+  100% {
+    opacity: 1;
+    transform: translate(430px, 8px);
+  }
+}
+@keyframes fl2-pk2 {
+  0%,
+  36% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  38% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  52%,
+  58% {
+    opacity: 1;
+    transform: translateX(188px);
+  }
+  62%,
+  100% {
+    opacity: 0;
+    transform: translateX(188px);
+  }
+}
+@keyframes fl-pop {
+  0%,
+  52% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  57%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fl2-ct {
+  0%,
+  58% {
+    opacity: 0;
+    transform: translateX(0) scale(0.4);
+  }
+  62% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  72%,
+  77% {
+    opacity: 1;
+    transform: translateX(-200px);
+  }
+  88% {
+    opacity: 1;
+    transform: translateX(-400px);
+  }
+  92%,
+  100% {
+    opacity: 0;
+    transform: translateX(-400px);
+  }
+}
+@keyframes fl2-reveal {
+  0%,
+  88% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  96%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* What the server sees: three things cross the # boundary, the key and passphrase turn back. */
+.fl3-ct {
+  transform: translateX(304px);
+  animation: fl3-ct 5s ease-in-out both;
+}
+.fl3-meta {
+  transform: translateX(340px);
+  animation: fl3-meta 5s ease-in-out both;
+}
+.fl3-hash {
+  transform: translateX(376px);
+  animation: fl3-hash 5s ease-in-out both;
+}
+.fl3-key {
+  transform: translateX(-26px);
+  animation: fl3-key 5s ease-in-out both;
+}
+.fl3-pass {
+  transform: translateX(22px);
+  animation: fl3-pass 5s ease-in-out both;
+}
+.fl3-wall {
+  animation: fl3-wall 5s linear both;
+}
+@keyframes fl3-ct {
+  0%,
+  4% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  8% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  30%,
+  100% {
+    opacity: 1;
+    transform: translateX(304px);
+  }
+}
+@keyframes fl3-meta {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  16% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  40%,
+  100% {
+    opacity: 1;
+    transform: translateX(340px);
+  }
+}
+@keyframes fl3-hash {
+  0%,
+  22% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  26% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  50%,
+  100% {
+    opacity: 1;
+    transform: translateX(376px);
+  }
+}
+@keyframes fl3-key {
+  0%,
+  40% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  44% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  55% {
+    transform: translateX(130px);
+  }
+  58% {
+    transform: translateX(110px);
+  }
+  70%,
+  100% {
+    opacity: 1;
+    transform: translateX(-26px);
+  }
+}
+@keyframes fl3-pass {
+  0%,
+  52% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  56% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  66% {
+    transform: translateX(140px);
+  }
+  69% {
+    transform: translateX(120px);
+  }
+  80%,
+  100% {
+    opacity: 1;
+    transform: translateX(22px);
+  }
+}
+@keyframes fl3-wall {
+  0%,
+  54%,
+  60%,
+  65%,
+  71%,
+  100% {
+    transform: translateX(0);
+  }
+  56%,
+  67% {
+    transform: translateX(4px);
+  }
+  58%,
+  69% {
+    transform: translateX(-2px);
+  }
+}
+
+/* The threat model: probes stop at the boundary around the server; the devices are outside it. */
+.fl4-shield {
+  animation: fl4-shield 5s ease-out both;
+}
+.fl4-probe {
+  animation: fl4-probe 5s ease-in-out both;
+}
+.fl4-probe-2 {
+  animation-delay: 0.25s;
+}
+.fl4-probe-3 {
+  animation-delay: 0.5s;
+}
+.fl4-warn {
+  animation: fl4-warn 5s ease-out both;
+}
+@keyframes fl4-shield {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  15%,
+  42% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  46% {
+    transform: scale(1.02);
+  }
+  52%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fl4-probe {
+  0%,
+  15% {
+    opacity: 0;
+    transform: translateY(-40px);
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(-40px);
+  }
+  40% {
+    transform: translateY(6px);
+  }
+  48%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fl4-warn {
+  0%,
+  62% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  72%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .iso,
-  .iso * {
+  .iso *,
+  .flow .fl-a {
     animation: none !important;
   }
 }

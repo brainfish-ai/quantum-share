@@ -68,6 +68,7 @@ try {
   save('icon-maskable-512.png', await render({ view: 'maskable', size: 512 }));
   save('apple-touch-icon.png', await render({ view: 'apple', size: 180 }));
   save('og-image.png', await render({ view: 'og', width: 1200, height: 630 }));
+  save('og-security.png', await render({ view: 'og-security', width: 1200, height: 630 }));
 } finally {
   await browser.close();
   await server.close();

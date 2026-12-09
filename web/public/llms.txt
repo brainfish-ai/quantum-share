@@ -29,5 +29,6 @@
 
 - [Send a secret](https://share.brainfish.ai/)
 - [How it works](https://share.brainfish.ai/how-it-works): what happens to a secret and what the server can see
+- [How Quantum Share keeps a secret](https://share.brainfish.ai/security): the cryptography in depth, with the primitives, the threat model and its limits, and references
 - [Source code](https://github.com/brainfish-ai/quantum-share): web app, Rust server, Cloudflare Worker and CLI
 - [Brainfish](https://www.brainfishai.com)

@@ -32,6 +32,31 @@ function Og() {
   );
 }
 
+// The share card for /security.
+function OgSecurity() {
+  return (
+    <div className="flex h-[630px] w-[1200px] items-center justify-between overflow-hidden border-b-8 border-primary bg-page px-20">
+      <div className="max-w-[800px]">
+        <div className="flex items-center gap-4">
+          <img src="/quantum-mark.svg" alt="" className="size-12" />
+          <span className="text-2xl font-medium">Quantum Share</span>
+          <span className="text-2xl text-ink-subtle">· Security</span>
+        </div>
+        <h1 className="mt-8 font-display text-[76px] leading-[1.02] font-bold tracking-tight">How Quantum Share keeps a secret</h1>
+        <p className="mt-6 text-[30px] leading-tight whitespace-nowrap text-ink-subtle">Post-quantum, zero-knowledge, burn after reading.</p>
+        <ul className="mt-10 flex gap-3 text-xl font-medium whitespace-nowrap">
+          {['X-Wing: ML-KEM-768 + X25519', 'XChaCha20-Poly1305', 'Argon2id'].map((t) => (
+            <li key={t} className="rounded-md border border-line-strong bg-surface px-3 py-1.5 shadow-brand">
+              {t}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <IsoScene state="locked" className="!w-[340px] -mr-4 shrink-0" />
+    </div>
+  );
+}
+
 const appIconUrl = `data:image/svg+xml,${encodeURIComponent(appIcon())}`;
 
 // Up to 48px the simplified mark; above that the full mark on a tile.
@@ -55,6 +80,8 @@ const size = Number(new URLSearchParams(window.location.search).get('size') ?? 3
 createRoot(document.getElementById('root')!).render(
   view === 'og' ? (
     <Og />
+  ) : view === 'og-security' ? (
+    <OgSecurity />
   ) : view === 'maskable' ? (
     <OnInk size={size} scale={0.6} />
   ) : view === 'apple' ? (
