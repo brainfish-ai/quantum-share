@@ -1,0 +1,48 @@
+[workspace]
+members = [
+    "crates/quantum-share-core",
+    "crates/quantum-share-wasm",
+    "crates/quantum-share-api",
+    "crates/quantum-share-cli",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Ajain Vivek <1182600+ajainvivek@users.noreply.github.com>"]
+
+[workspace.dependencies]
+# Crypto
+ml-kem = "0.2"
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha3 = "0.10"
+argon2 = { version = "0.5", features = ["std"] }
+zeroize = { version = "1", features = ["derive"] }
+rand = "0.8"
+getrandom = { version = "0.2", features = ["js"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+base64 = "0.22"
+
+# Error handling
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Async runtime
+tokio = { version = "1.42", features = ["full"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
