@@ -18,10 +18,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub use crate::backend::Result;
 
-const SLACK_API_BASE: &str = "https://slack.com/api";
 const SIGNATURE_VERSION: &str = "v0";
-const SIGNATURE_HEADER: &str = "x-slack-signature";
-const TIMESTAMP_HEADER: &str = "x-slack-request-timestamp";
 /// Reject requests older than 5 minutes to prevent replay attacks
 const MAX_TIMESTAMP_AGE_SECS: i64 = 300;
 /// Context tokens expire after 5 minutes
@@ -65,28 +62,6 @@ pub struct OAuthCallback {
     pub state: String,
 }
 
-/// OAuth response from Slack
-#[derive(Debug, Deserialize)]
-struct OAuthAccessResponse {
-    ok: bool,
-    access_token: Option<String>,
-    team: Option<OAuthTeam>,
-    authed_user: Option<OAuthUser>,
-    bot_user_id: Option<String>,
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OAuthTeam {
-    id: String,
-    name: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct OAuthUser {
-    id: String,
-}
-
 /// Slash command request from Slack
 #[derive(Debug, Deserialize)]
 pub struct SlashCommand {
@@ -100,15 +75,6 @@ pub struct SlashCommand {
     pub text: String,
     pub response_url: String,
     pub trigger_id: String,
-}
-
-/// Slack message for posting
-#[derive(Debug, Serialize)]
-struct SlackMessage {
-    channel: String,
-    text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    blocks: Option<Vec<serde_json::Value>>,
 }
 
 /// Response to a slash command

@@ -1686,6 +1686,7 @@ dependencies = [
  "quantum-share-server",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "tower-service",
  "tracing",
  "urlencoding",

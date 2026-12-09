@@ -23,8 +23,6 @@ use tracing::debug;
 
 pub use crate::backend::Result;
 
-const SLACK_API_BASE: &str = "https://slack.com/api";
-
 pub struct SlackState<B> {
     pub backend: B,
     pub config: Arc<SlackConfig>,
@@ -179,9 +177,7 @@ pub async fn slash_command<B: SlackBackend>(
         .backend
         .get_workspace_install(&command.team_id)
         .await?
-        .ok_or_else(|| {
-            ApiError::NotFound // Slack removed the app
-        })?;
+        .ok_or(ApiError::NotFound)?;  // Slack removed the app
 
     let text = command.text.trim();
 
