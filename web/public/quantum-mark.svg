@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 48" fill="none">
+  <!-- Brainfish's fish, drawn as an electron orbit around a lattice cube. -->
+  <path d="M4.5 8 17 24 4.5 40" stroke="#171717" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="42" cy="24" rx="26" ry="15" fill="#A3E635" stroke="#171717" stroke-width="4"/>
+  <path d="M42 13.5 51.1 18.75 42 24 32.9 18.75Z" fill="#FFFFFF" stroke="#171717" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M32.9 18.75 42 24V34.5L32.9 29.25Z" fill="#171717" stroke="#171717" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M42 24 51.1 18.75V29.25L42 34.5Z" fill="#3F5304" stroke="#171717" stroke-width="1.5" stroke-linejoin="round"/>
+  <g stroke="#171717" stroke-width="0.9">
+    <path d="M38.97 15.25 48.07 20.5M35.93 17 45.03 22.25M45.03 15.25 35.93 20.5M48.07 17 38.97 22.25"/>
+  </g>
+  <g stroke="#737373" stroke-width="0.9">
+    <path d="M35.93 20.5v10.5M38.97 22.25v10.5M32.9 22.25 42 27.5M32.9 25.75 42 31"/>
+  </g>
+  <g stroke="#A3E635" stroke-width="0.9" stroke-opacity="0.75">
+    <path d="M45.03 22.25v10.5M48.07 20.5v10.5M42 27.5 51.1 22.25M42 31 51.1 25.75"/>
+  </g>
+  <circle cx="61.9" cy="14.4" r="3.6" fill="#FFFFFF" stroke="#171717" stroke-width="2.2"/>
+</svg>

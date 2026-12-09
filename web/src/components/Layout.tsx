@@ -35,7 +35,7 @@ export default function Layout() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
           <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
-            <img src="/brainfish-mark.svg" alt="" width="36" height="19" className="h-[19px] w-9" />
+            <img src="/quantum-mark.svg" alt="" width="36" height="24" className="h-6 w-9" />
             <span className="flex items-baseline gap-1.5">
               <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
               <span className="text-sm text-ink-subtle">by Brainfish</span>
