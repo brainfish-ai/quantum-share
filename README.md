@@ -7,11 +7,13 @@ Send a password, API key or file as a link that opens once. Your browser encrypt
 key stays in the part of the link after `#`, and the server deletes the ciphertext after it's read or
 when it expires.
 
-It works like [Yopass](https://github.com/jhaals/yopass), and adds two things:
+It works like [Yopass](https://github.com/jhaals/yopass), with two differences:
 
-- **Passphrases.** Optionally require a passphrase as well as the link.
-- **Requests.** Ask someone to send you a secret. Your browser makes a key pair and keeps the private half;
-  their browser encrypts the reply to your public key with ML-KEM-768 (FIPS 203) combined with X25519.
+- **A passphrase adds to the link key.** Yopass lets you swap the random key for your own password. Here a
+  passphrase is required as well as the key in the link, so a leaked link alone opens nothing.
+- **Requests are post-quantum and free.** Ask someone to send you a secret: your browser makes a key pair
+  and keeps the private half, and their browser encrypts the reply with ML-KEM-768 (FIPS 203) combined with
+  X25519. Yopass's requests use OpenPGP elliptic-curve keys and need a business licence.
 
 Made by [Brainfish](https://brainfish.ai).
 
