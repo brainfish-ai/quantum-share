@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { CodeBlock } from '../components/CodeBlock';
 import { IsoScene } from '../components/IsoScene';
 import { Card, PageHead } from '../components/ui';
+import { serverConfig } from '../lib/config';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -12,11 +14,58 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const Code = ({ children }: { children: ReactNode }) => (
-  <pre className="overflow-x-auto rounded-md border border-line bg-mono-100 p-3 font-mono text-sm text-ink">{children}</pre>
-);
+const REPO = 'https://github.com/brainfish-ai/quantum-share';
+
+const INSTALL = `# Linux: x86_64-unknown-linux-musl or aarch64-unknown-linux-musl
+# macOS: aarch64-apple-darwin or x86_64-apple-darwin, and use shasum -a 256 for sha256sum
+TARGET=x86_64-unknown-linux-musl
+LATEST=$(curl -fsSI -o /dev/null -w '%{redirect_url}' ${REPO}/releases/latest)
+VERSION=\${LATEST##*/v}
+URL=${REPO}/releases/download/v$VERSION
+curl -fsSLO "$URL/qshare-$VERSION-$TARGET.tar.gz"
+curl -fsSLO "$URL/SHA256SUMS"
+grep "qshare-$VERSION-$TARGET.tar.gz" SHA256SUMS | sha256sum --check \\
+  && tar -xzf "qshare-$VERSION-$TARGET.tar.gz" \\
+  && sudo install "qshare-$VERSION-$TARGET/qshare" /usr/local/bin/qshare`;
+
+const BUILD = `# Installs qshare to ~/.cargo/bin
+cargo install --locked --git ${REPO} quantum-share-cli`;
+
+/** The server `qshare` uses when neither `--server` nor `QSHARE_SERVER` is set. */
+const CLI_DEFAULT_SERVER = 'https://share.brainfish.ai';
+
+const usage = (server: string) => `${
+  server === CLI_DEFAULT_SERVER
+    ? `# qshare uses ${CLI_DEFAULT_SERVER} unless --server or QSHARE_SERVER says otherwise`
+    : `export QSHARE_SERVER=${server}   # qshare defaults to ${CLI_DEFAULT_SERVER}`
+}
+
+qshare create "db password: hunter2" -e 1d   # prints a link that opens once
+qshare create --file report.pdf -e 1w        # a file, kept for a week
+echo "$API_TOKEN" | qshare create            # reads the secret from stdin
+qshare get "${server}/s/…#…"
+
+qshare request                               # prints a request link, saves qshare-request.json
+qshare reply "${server}/r/…#…" "the secret"
+qshare collect                               # decrypts the reply; the server then deletes it`;
+
+/** This server's `PUBLIC_URL`, or the page's origin until the config arrives or if it isn't set. */
+function useServerUrl() {
+  const [url, setUrl] = useState(() => (typeof window === 'undefined' ? CLI_DEFAULT_SERVER : window.location.origin));
+  useEffect(() => {
+    let live = true;
+    serverConfig().then((c) => {
+      if (live && c.public_url) setUrl(c.public_url);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return url;
+}
 
 export default function HowItWorksPage() {
+  const serverUrl = useServerUrl();
   return (
     <Card className="max-w-3xl">
       <PageHead title="How it works" scene={<IsoScene state="locked" />}>
@@ -114,19 +163,24 @@ export default function HowItWorksPage() {
         <Section title="Command line">
           <p>
             The <code className="font-mono">qshare</code> CLI uses the same encryption and works with links made here.
+            Builds for Linux and macOS are on{' '}
+            <a href={`${REPO}/releases/latest`} className="link" rel="noopener">
+              GitHub Releases
+            </a>
+            , with a <code className="font-mono">SHA256SUMS</code> file to check them against. On Windows, download the{' '}
+            <code className="font-mono">.zip</code> and compare its <code className="font-mono">Get-FileHash</code>{' '}
+            with the same file.
           </p>
-          <Code>{`qshare create "db password: hunter2" -e 1d
-qshare create --file report.pdf -p
-qshare get "https://share.example.com/s/…#…"
-
-qshare request            # writes qshare-request.json
-qshare reply "https://share.example.com/r/…#…" "the secret"
-qshare collect`}</Code>
+          <CodeBlock title="bash — install from GitHub Releases" label="the install commands" code={INSTALL} />
+          <p>Or build it from source with Rust:</p>
+          <CodeBlock title="bash — build from source" label="the build command" code={BUILD} />
+          <p>Then point it at this server and share:</p>
+          <CodeBlock title="bash — usage" label="the usage examples" code={usage(serverUrl)} />
         </Section>
 
         <p className="border-t border-line pt-6 text-sm text-ink-subtle">
           The code is open source.{' '}
-          <a href="https://github.com/brainfish-ai/quantum-share" className="link" rel="noopener">
+          <a href={REPO} className="link" rel="noopener">
             Read it on GitHub
           </a>
           .

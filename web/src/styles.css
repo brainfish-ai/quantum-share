@@ -367,3 +367,27 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Shell highlighting in CodeBlock, on mono-1000. Every colour clears 7:1. Literal colours, because
+   Tailwind only emits the palette variables that utilities use. */
+@layer components {
+  .sh-command {
+    color: var(--color-lime-400);
+  }
+  .sh-flag {
+    color: #7dd3fc;
+  }
+  .sh-string {
+    color: #fde68a;
+  }
+  .sh-variable {
+    color: #f9a8d4;
+  }
+  .sh-operator {
+    color: var(--color-mono-400);
+  }
+  .sh-comment {
+    color: var(--color-mono-500);
+    font-style: italic;
+  }
+}
