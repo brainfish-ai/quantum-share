@@ -35,12 +35,28 @@ function Icon({ size }: { size: number }) {
   return <img src="/favicon.svg" alt="" width={size} height={size} className="block" />;
 }
 
+// Maskable icons are cropped to a circle 80% of their width, so the mark sits in the middle on
+// a full-bleed background.
+function Maskable({ size }: { size: number }) {
+  return (
+    <div className="flex items-center justify-center bg-mono-1000" style={{ width: size, height: size }}>
+      <Icon size={Math.round(size * 0.7)} />
+    </div>
+  );
+}
+
+const size = Number(new URLSearchParams(window.location.search).get('size') ?? 32);
+
 createRoot(document.getElementById('root')!).render(
-  view === 'og' ? <Og /> : view === 'apple' ? (
+  view === 'og' ? (
+    <Og />
+  ) : view === 'maskable' ? (
+    <Maskable size={size} />
+  ) : view === 'apple' ? (
     <div className="bg-mono-1000">
-      <Icon size={180} />
+      <Icon size={size} />
     </div>
   ) : (
-    <Icon size={32} />
+    <Icon size={size} />
   ),
 );

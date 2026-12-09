@@ -1,8 +1,9 @@
-// Renders the PNG brand assets in public/ from the SVG marks and the React scene:
-// favicon-32.png, apple-touch-icon.png and og-image.png. Run with `npm run brand`
-// after changing public/favicon.svg, public/quantum-mark.svg or components/IsoScene.tsx.
+// Renders the PNG and ICO brand assets in public/ from the SVG marks and the React scene.
+// Run with `npm run brand` after changing public/favicon.svg, public/quantum-mark.svg or
+// components/IsoScene.tsx, and commit the results.
 import { createServer } from 'vite';
 import { chromium } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -11,26 +12,56 @@ await server.listen();
 const base = server.resolvedUrls.local[0].replace(/\/$/, '');
 const browser = await chromium.launch();
 
-const shots = [
-  { view: 'icon', file: 'favicon-32.png', width: 32, height: 32, transparent: true },
-  { view: 'apple', file: 'apple-touch-icon.png', width: 180, height: 180 },
-  { view: 'og', file: 'og-image.png', width: 1200, height: 630 },
-];
-
-try {
-  for (const s of shots) {
-    // Reduced motion shows the scene's still frame. Chromium paints an opaque background when it's
-    // emulated, so it's left off for the transparent favicon, which has no animation anyway.
-    const motion = s.transparent ? {} : { reducedMotion: 'reduce' };
-    const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, ...motion });
-    await page.goto(`${base}/scripts/brand/index.html?view=${s.view}`);
+async function render({ view, size, width = size, height = size, transparent = false }) {
+  // Reduced motion shows the scene's still frame. Chromium paints an opaque background when it's
+  // emulated, so it's left off for transparent icons, which don't animate anyway.
+  const motion = transparent ? {} : { reducedMotion: 'reduce' };
+  const page = await browser.newPage({ viewport: { width, height }, ...motion });
+  try {
+    await page.goto(`${base}/scripts/brand/index.html?view=${view}&size=${size}`);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
-    if (s.transparent) await page.addStyleTag({ content: 'html, body { background: transparent !important; }' });
-    await page.screenshot({ path: `${root}/public/${s.file}`, omitBackground: !!s.transparent });
+    if (transparent) await page.addStyleTag({ content: 'html, body { background: transparent !important; }' });
+    return await page.screenshot({ omitBackground: transparent });
+  } finally {
     await page.close();
-    console.log(`public/${s.file}`);
   }
+}
+
+/** An ICO file holding PNG images, which every current browser reads. */
+function ico(images) {
+  const header = Buffer.alloc(6 + 16 * images.length);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(images.length, 4);
+  let offset = header.length;
+  images.forEach(({ size, png }, i) => {
+    const e = 6 + 16 * i;
+    header.writeUInt8(size >= 256 ? 0 : size, e);
+    header.writeUInt8(size >= 256 ? 0 : size, e + 1);
+    header.writeUInt16LE(1, e + 4);
+    header.writeUInt16LE(32, e + 6);
+    header.writeUInt32LE(png.length, e + 8);
+    header.writeUInt32LE(offset, e + 12);
+    offset += png.length;
+  });
+  return Buffer.concat([header, ...images.map((i) => i.png)]);
+}
+
+function save(file, data) {
+  writeFileSync(`${root}/public/${file}`, data);
+  console.log(`public/${file}`);
+}
+
+try {
+  const icoImages = [];
+  for (const size of [16, 32, 48]) icoImages.push({ size, png: await render({ view: 'icon', size, transparent: true }) });
+  save('favicon.ico', ico(icoImages));
+  save('icon-192.png', await render({ view: 'icon', size: 192, transparent: true }));
+  save('icon-512.png', await render({ view: 'icon', size: 512, transparent: true }));
+  save('icon-maskable-512.png', await render({ view: 'maskable', size: 512 }));
+  save('apple-touch-icon.png', await render({ view: 'apple', size: 180 }));
+  save('og-image.png', await render({ view: 'og', width: 1200, height: 630 }));
 } finally {
   await browser.close();
   await server.close();
