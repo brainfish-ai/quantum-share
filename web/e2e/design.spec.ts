@@ -64,7 +64,7 @@ test.describe('scene', () => {
     await expect(scene(page)).toHaveAttribute('data-state', 'burning');
     for (const a of await sceneAnimations(page)) expect(a.end, a.name).toBeLessThanOrEqual(1500);
 
-    await page.reload();
+    await page.goto(link);
     await expect(scene(page)).toHaveAttribute('data-state', 'burned');
   });
 

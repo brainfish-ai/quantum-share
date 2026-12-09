@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createText, openText, otherBrowser } from './helpers';
+import { auth, createText, openText, otherBrowser } from './helpers';
 
 // Set when the server under test sends email to e2e/mock-resend.mjs.
 const mock = process.env.MOCK_RESEND_URL;
@@ -62,6 +62,7 @@ test.describe('email @desktop-only', () => {
     const recipient = await otherBrowser(browser, info);
     await recipient.page.goto(emailed);
     await recipient.page.getByLabel('Decryption key').fill(key);
+    await recipient.page.getByRole('button', { name: 'Continue' }).click();
     await recipient.page.getByRole('button', { name: 'Show secret' }).click();
     await expect(recipient.page.getByTestId('secret-text')).toHaveText('emailed without its key');
     await recipient.context.close();
@@ -97,13 +98,16 @@ test.describe('email @desktop-only', () => {
     await form.getByRole('button', { name: 'Send email' }).click();
     await expect(form.getByText('Enter one email address')).toBeVisible();
 
-    const bad = await request.post(`/api/secrets/${id}/email`, { data: { to: 'Name <a@example.com>' } });
+    const headers = auth(link);
+    const bad = await request.post(`/api/secrets/${id}/email`, { data: { to: 'Name <a@example.com>' }, headers });
     expect(bad.status()).toBe(400);
     const to = address();
+    // Only someone holding the link can have it emailed.
+    expect((await request.post(`/api/secrets/${id}/email`, { data: { to } })).status()).toBe(404);
     for (let i = 0; i < 3; i++) {
-      expect((await request.post(`/api/secrets/${id}/email`, { data: { to } })).status()).toBe(202);
+      expect((await request.post(`/api/secrets/${id}/email`, { data: { to }, headers })).status()).toBe(202);
     }
-    const fourth = await request.post(`/api/secrets/${id}/email`, { data: { to } });
+    const fourth = await request.post(`/api/secrets/${id}/email`, { data: { to }, headers });
     expect(fourth.status()).toBe(429);
     await inbox(to, 3);
   });

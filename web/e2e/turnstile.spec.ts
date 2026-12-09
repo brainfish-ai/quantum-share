@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createText, openText } from './helpers';
+import { createText, openText, rawSecret } from './helpers';
 
 // Run against a server with Cloudflare's always-pass Turnstile test keys
 // (site 1x00000000000000000000AA, secret 1x0000000000000000000000000000000AA).
@@ -17,12 +17,7 @@ test.describe('Turnstile @desktop-only', () => {
   test('creating without a token is refused', async ({ request }) => {
     const config = await (await request.get('/api/config')).json();
     expect(config.turnstile_site_key).toBe('1x00000000000000000000AA');
-    const res = await request.post('/api/secrets', {
-      data: {
-        encrypted_data: { mode: 'classic', ciphertext: 'Y3Q', nonce: 'bm9uY2U', algorithm: 'XChaCha20-Poly1305' },
-        expiration: 3600,
-      },
-    });
+    const res = await request.post('/api/secrets', { data: rawSecret().body });
     expect(res.status()).toBe(403);
     expect((await res.json()).error).toBe('turnstile_failed');
   });

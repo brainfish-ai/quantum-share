@@ -68,9 +68,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(body ?? {}), headers });
 
+const bearer = (token: string, extra?: Record<string, string>) => ({
+  ...extra,
+  authorization: `Bearer ${token}`,
+});
+
+const enc = encodeURIComponent;
+
+/**
+ * Every call after creation carries a token derived from the link's fragment, so the server
+ * only answers someone who holds the link. It stores hashes of these tokens, never the tokens.
+ */
 export const api = {
   createSecret: (
     body: {
+      id: string;
+      retrieval_token_hash: string;
       encrypted_data: unknown;
       expiration: Expiration;
       one_time: boolean;
@@ -79,32 +92,41 @@ export const api = {
     headers?: Record<string, string>,
   ) => post<{ id: string; expires_at: number; one_time: boolean }>('/api/secrets', body, headers),
 
-  secretStatus: (id: string) => request<SecretStatus>(`/api/secrets/${encodeURIComponent(id)}`),
+  secretStatus: (id: string, token: string) =>
+    request<SecretStatus>(`/api/secrets/${enc(id)}`, { headers: bearer(token) }),
 
-  openSecret: (id: string) => post<OpenedSecret>(`/api/secrets/${encodeURIComponent(id)}/open`),
+  openSecret: (id: string, token: string) =>
+    post<OpenedSecret>(`/api/secrets/${enc(id)}/open`, undefined, bearer(token)),
 
   /** Without `key`, the email carries a link that can't open the secret on its own. */
-  emailSecret: (id: string, body: { to: string; key?: string }, headers?: Record<string, string>) =>
-    post<null>(`/api/secrets/${encodeURIComponent(id)}/email`, body, headers),
+  emailSecret: (
+    id: string,
+    token: string,
+    body: { to: string; key?: string },
+    headers?: Record<string, string>,
+  ) => post<null>(`/api/secrets/${enc(id)}/email`, body, bearer(token, headers)),
 
   createRequest: (
-    body: { public_key: string; expiration: Expiration; notify_email?: string },
+    body: {
+      v: 2;
+      public_key: string;
+      collect_token_hash: string;
+      expiration: Expiration;
+      notify_email?: string;
+    },
     headers?: Record<string, string>,
-  ) => post<{ id: string; token: string; expires_at: number }>('/api/requests', body, headers),
+  ) => post<{ id: string; expires_at: number }>('/api/requests', body, headers),
 
-  requestStatus: (id: string) => request<RequestStatus>(`/api/requests/${encodeURIComponent(id)}`),
+  /** `token` is the reply token (from the link's fingerprint) or the owner's collect token. */
+  requestStatus: (id: string, token: string) =>
+    request<RequestStatus>(`/api/requests/${enc(id)}`, { headers: bearer(token) }),
 
-  reply: (id: string, body: { encrypted_data: unknown; is_file: boolean }) =>
-    post<null>(`/api/requests/${encodeURIComponent(id)}/reply`, body),
+  reply: (id: string, token: string, body: { encrypted_data: unknown; is_file: boolean }) =>
+    post<null>(`/api/requests/${enc(id)}/reply`, body, bearer(token)),
 
   collect: (id: string, token: string) =>
-    post<CollectedReply>(`/api/requests/${encodeURIComponent(id)}/collect`, undefined, {
-      authorization: `Bearer ${token}`,
-    }),
+    post<CollectedReply>(`/api/requests/${enc(id)}/collect`, undefined, bearer(token)),
 
   revoke: (id: string, token: string) =>
-    request<null>(`/api/requests/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${token}` },
-    }),
+    request<null>(`/api/requests/${enc(id)}`, { method: 'DELETE', headers: bearer(token) }),
 };

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { createText, gone, openText, secretId } from './helpers';
+import { asksForKey, auth, createText, gone, openText, secretId } from './helpers';
 
 test('text secret opens once, then is gone', async ({ page, request }) => {
   const secret = `db password: ${crypto.randomUUID()}`;
@@ -10,10 +10,15 @@ test('text secret opens once, then is gone', async ({ page, request }) => {
 
   expect(await openText(page, link)).toBe(secret);
   await expect(page.getByText('Deleted from the server')).toBeVisible();
+  // The key is taken out of the address bar and history as soon as the page reads it.
+  expect(new URL(page.url()).hash).toBe('');
 
+  // A reload has no key left to use.
   await page.reload();
+  await asksForKey(page);
+  await page.goto(link);
   await gone(page);
-  expect((await request.get(`/api/secrets/${secretId(link)}`)).status()).toBe(404);
+  expect((await request.get(`/api/secrets/${secretId(link)}`, { headers: auth(link) })).status()).toBe(404);
 });
 
 test('no CSP violations or page errors during a full flow', async ({ page }) => {
@@ -53,13 +58,18 @@ test('link and key sent separately; a wrong key can be retried', async ({ page }
 
   await page.goto(short);
   const keyField = page.getByLabel('Decryption key');
+  await keyField.fill('not a key');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText("That isn't a decryption key.")).toBeVisible();
+
+  // A wrong key derives a token the server doesn't know, so the secret is still there after.
   await keyField.fill(key.slice(0, -4) + 'AAAA');
-  await page.getByRole('button', { name: 'Show secret' }).click();
-  await expect(page.getByText("That key doesn't open this secret")).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('Nothing matches this link and key.')).toBeVisible();
   await expect(keyField).toHaveAttribute('aria-invalid', 'true');
 
-  // The one-time secret was already fetched; the right key still works from memory.
   await keyField.fill(key);
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Show secret' }).click();
   await expect(page.getByTestId('secret-text')).toHaveText('split delivery');
 });
@@ -75,7 +85,7 @@ test('passphrase is required and checked', async ({ page }) => {
 
   await page.getByLabel('Passphrase', { exact: true }).fill('wrong horse');
   await page.getByRole('button', { name: 'Show secret' }).click();
-  await expect(page.getByText('That passphrase or key is wrong.')).toBeVisible();
+  await expect(page.getByText('That passphrase is wrong.')).toBeVisible();
 
   await page.getByLabel('Passphrase', { exact: true }).fill('correct horse');
   await page.getByRole('button', { name: 'Show secret' }).click();
@@ -86,7 +96,7 @@ test('multi-view secret with 1 week expiry', async ({ page, request }) => {
   const link = await createText(page, 'read me twice', { keep: true, expiry: '1 week' });
   await expect(page.getByText('Can be opened until then')).toBeVisible();
 
-  const status = await (await request.get(`/api/secrets/${secretId(link)}`)).json();
+  const status = await (await request.get(`/api/secrets/${secretId(link)}`, { headers: auth(link) })).json();
   const ttl = status.expires_at - Date.now() / 1000;
   expect(ttl).toBeGreaterThan(604_800 - 120);
   expect(ttl).toBeLessThanOrEqual(604_800 + 5);
@@ -103,7 +113,7 @@ test('expiry choice reaches the server', async ({ page, request }) => {
     ['1 day', 86_400],
   ] as const) {
     const link = await createText(page, `expires in ${label}`, { expiry: label });
-    const status = await (await request.get(`/api/secrets/${secretId(link)}`)).json();
+    const status = await (await request.get(`/api/secrets/${secretId(link)}`, { headers: auth(link) })).json();
     expect(Math.round((status.expires_at - Date.now() / 1000) / 60)).toBe(seconds / 60);
   }
 });
@@ -133,7 +143,7 @@ test('file upload with drag-free picker, download on open', async ({ page }, inf
   expect(Buffer.compare(await readFile(saved), bytes)).toBe(0);
   await expect(page.getByTestId('file-name')).toHaveText('quarterly report.bin');
 
-  await page.reload();
+  await page.goto(link);
   await gone(page);
 });
 
@@ -180,7 +190,7 @@ test('Ctrl+Enter encrypts from the textarea', async ({ page }) => {
 });
 
 test('error states: unknown secret, unknown page, server unreachable', async ({ page }) => {
-  await page.goto('/s/doesnotexist#somekey');
+  await page.goto('/s/AAAAAAAAAAAAAAAAAAAAAA#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
   await gone(page);
   await expect(page.getByText('It was already opened.')).toBeVisible();
 
