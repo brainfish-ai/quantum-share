@@ -1,5 +1,5 @@
 # Multi-stage build for Quantum Share API server
-FROM rust:1.83-alpine AS builder
+FROM rust:1.84-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache musl-dev

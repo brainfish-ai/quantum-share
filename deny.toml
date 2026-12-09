@@ -10,8 +10,8 @@ ignore = [
     "RUSTSEC-2026-0620",
 ]
 
-# Unmaintained crates are warnings, not errors
-unmaintained = "warn"
+# Check all crates for unmaintained warnings
+unmaintained = "all"
 
 [licenses]
 # Accept common open source licenses
