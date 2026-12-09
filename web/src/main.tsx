@@ -9,8 +9,10 @@ import RequestPage, { RequestDetailPage, requestDetailLoader, requestsLoader } f
 import ReplyPage, { replyLoader } from './pages/Reply';
 import HowItWorksPage from './pages/HowItWorks';
 import ErrorPage, { NotFound } from './pages/ErrorPage';
+import { setHead } from './lib/head';
+import type { PageMeta } from './lib/site';
 
-const titled = (title: string) => ({ handle: { title } });
+const page = (meta: PageMeta) => ({ handle: meta });
 
 const router = createBrowserRouter([
   {
@@ -20,29 +22,51 @@ const router = createBrowserRouter([
       {
         errorElement: <ErrorPage />,
         children: [
-          { path: '/', element: <CreatePage mode="text" />, ...titled('Send a secret') },
-          { path: '/upload', element: <CreatePage mode="file" />, ...titled('Send a file') },
-          { path: '/s/:id', loader: openLoader, element: <OpenPage />, ...titled('Open a secret') },
-          { path: '/request', loader: requestsLoader, element: <RequestPage />, ...titled('Request a secret') },
-          { path: '/requests/:id', loader: requestDetailLoader, element: <RequestDetailPage />, ...titled('Read a reply') },
-          { path: '/r/:id', loader: replyLoader, element: <ReplyPage />, ...titled('Send a requested secret') },
-          { path: '/how-it-works', element: <HowItWorksPage />, ...titled('How it works') },
-          { path: '*', element: <NotFound />, ...titled('Page not found') },
+          { path: '/', element: <CreatePage mode="text" />, ...page({ canonical: '/' }) },
+          {
+            path: '/upload',
+            element: <CreatePage mode="file" />,
+            ...page({
+              title: 'Send a file',
+              description: 'Send a file up to 10 MB as an encrypted link that opens once. Encrypted in your browser before upload.',
+              canonical: '/upload',
+            }),
+          },
+          { path: '/s/:id', loader: openLoader, element: <OpenPage />, ...page({ title: 'Open a secret' }) },
+          {
+            path: '/request',
+            loader: requestsLoader,
+            element: <RequestPage />,
+            ...page({
+              title: 'Request a secret',
+              description: 'Ask someone to send you a password or file. Their browser encrypts it with ML-KEM-768 + X25519 so only your browser can read it.',
+              canonical: '/request',
+            }),
+          },
+          { path: '/requests/:id', loader: requestDetailLoader, element: <RequestDetailPage />, ...page({ title: 'Read a reply' }) },
+          { path: '/r/:id', loader: replyLoader, element: <ReplyPage />, ...page({ title: 'Send a requested secret' }) },
+          {
+            path: '/how-it-works',
+            element: <HowItWorksPage />,
+            ...page({
+              title: 'How it works',
+              description: 'How Quantum Share encrypts in your browser, what the server stores, and why it uses post-quantum cryptography.',
+              canonical: '/how-it-works',
+            }),
+          },
+          { path: '*', element: <NotFound />, ...page({ title: 'Page not found' }) },
         ],
       },
     ],
   },
 ]);
 
-function setTitle(state: RouterState) {
-  const title = state.matches
-    .map((m) => (m.route.handle as { title?: string } | undefined)?.title)
-    .filter(Boolean)
-    .pop();
-  document.title = title ? `${title} · Quantum Share by Brainfish` : 'Quantum Share by Brainfish';
+function updateHead(state: RouterState) {
+  const match = state.matches.filter((m) => m.route.handle).pop();
+  setHead((match?.route.handle as PageMeta | undefined) ?? {});
 }
-setTitle(router.state);
-router.subscribe(setTitle);
+updateHead(router.state);
+router.subscribe(updateHead);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigation, useRevalidator } from 'react-router';
+import { NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigation, useRevalidator } from 'react-router';
+import type { PageMeta } from '../lib/site';
+import { Faq } from './Faq';
 
 const navLink = (isActive: boolean) =>
   `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
@@ -24,6 +26,8 @@ export default function Layout() {
     return () => window.removeEventListener('popstate', onPop);
   }, [revalidator]);
   const sending = pathname === '/' || pathname === '/upload';
+  // Every indexed page carries the FAQPage JSON-LD from index.html, so each one shows the FAQ.
+  const indexed = useMatches().some((m) => (m.handle as PageMeta | undefined)?.canonical);
   return (
     <div className="flex min-h-dvh flex-col">
       <a
@@ -59,6 +63,11 @@ export default function Layout() {
         <div key={`${key}-${visit}`}>
           <Outlet />
         </div>
+        {indexed && (
+          <div className="mt-10">
+            <Faq />
+          </div>
+        )}
       </main>
 
       <footer className="border-t border-line bg-surface">

@@ -1,0 +1,10 @@
+# Secret, request and reply pages are private, and the server marks them noindex as well.
+User-agent: *
+Allow: /
+Disallow: /s/
+Disallow: /r/
+Disallow: /requests/
+Disallow: /api/
+Disallow: /health
+
+Sitemap: https://share.brainfish.ai/sitemap.xml
