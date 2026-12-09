@@ -19,11 +19,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde-wasm-bindgen = "0.6"
 getrandom = { workspace = true }
-x25519-dalek = { workspace = true }
+zeroize = { workspace = true }
 
 # Override getrandom for older crypto deps
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom = { version = "=0.2.17", features = ["js"] }
 
-[dev-dependencies]
-wasm-bindgen-test = "0.3"

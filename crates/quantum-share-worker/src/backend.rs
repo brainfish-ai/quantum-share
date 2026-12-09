@@ -9,6 +9,7 @@ use quantum_share_server::{
         TakeReply,
     },
     error::ApiError,
+    id_taken,
     model::{ReplyInfo, StoredRequest},
     Settings,
 };
@@ -143,7 +144,10 @@ impl Backend for WorkerBackend {
         let env = self.env.clone();
         let meta = meta.clone();
         sendable(async move {
-            let blob = store_blob(&env, format!("secrets/{}", meta.id), body).await?;
+            // Clients choose secret ids, so a second upload with a taken id must not overwrite,
+            // or on conflict delete, the first one's blob.
+            let attempt = quantum_share_core::utils::generate_id()?;
+            let blob = store_blob(&env, format!("secrets/{}/{attempt}", meta.id), body).await?;
             let (status, _) = call::<()>(
                 &env,
                 SECRETS,
@@ -156,6 +160,9 @@ impl Backend for WorkerBackend {
             .await?;
             if status != 201 {
                 discard_blob(&env, &blob).await;
+                if status == 409 {
+                    return Err(id_taken());
+                }
                 return Err(ApiError::internal(format!(
                     "secret object returned {status}"
                 )));

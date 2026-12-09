@@ -23,9 +23,10 @@ use bytes::Bytes;
 use error::ApiError;
 use model::*;
 use quantum_share_core::{
-    pqc::HybridPublicKey,
-    types::{EncryptedData, EncryptionMode, RecipientRequest, SecretMetadata},
+    reply_token_for_public_key, token_hash, token_matches,
+    types::{EncryptedData, EncryptionMode, RecipientRequest, SecretMetadata, FORMAT_V2},
     utils::{base64_to_bytes, generate_id},
+    validate_id, validate_request_public_key,
 };
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -191,6 +192,32 @@ pub fn validate_expiration(seconds: i64) -> Result<i64> {
     }
 }
 
+/// A client from before format v2. The server no longer stores v1 envelopes, so their links
+/// can't outlive the clients that made them; v1 secrets stored earlier still open until expiry.
+fn outdated_client() -> ApiError {
+    ApiError::BadRequest(
+        "outdated_client",
+        "this app or qshare uses an encryption format the server no longer accepts; reload the page or update qshare".into(),
+    )
+}
+
+/// Another secret already uses the id the client chose.
+pub fn id_taken() -> ApiError {
+    ApiError::Conflict("id_taken", "a secret with this id already exists".into())
+}
+
+/// A token hash as clients send it: SHA3-256, base64url.
+fn check_token_hash(hash: Option<&str>) -> Result<String> {
+    let hash = hash.ok_or_else(outdated_client)?;
+    match base64_to_bytes(hash) {
+        Ok(b) if b.len() == 32 && hash.len() == 43 => Ok(hash.to_string()),
+        _ => Err(ApiError::BadRequest(
+            "invalid_token_hash",
+            "token hash must be 32 bytes, base64url".into(),
+        )),
+    }
+}
+
 /// Compares in time independent of where the inputs first differ.
 pub fn tokens_match(a: &str, b: &str) -> bool {
     a.len() == b.len()
@@ -348,17 +375,32 @@ async fn create_secret<B: Backend>(
     let ip = client_ip(&st.config, &headers, addr.as_deref());
     limit(&st.backend, RateBucket::Create, &ip).await?;
     let ttl = validate_expiration(payload.expiration)?;
-    verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
-
-    let id = generate_id()?;
-    let created_at = st.backend.now();
-    let (mode, has_passphrase) = match &payload.encrypted_data {
-        EncryptedData::Classic(c) => (EncryptionMode::Classic, c.salt.is_some()),
-        EncryptedData::Pqc(p) => (EncryptionMode::Pqc, p.salt.is_some()),
+    let EncryptedData::Classic(classic) = &payload.encrypted_data else {
+        return Err(ApiError::BadRequest(
+            "invalid_payload",
+            "secrets must be encrypted with a link key".into(),
+        ));
     };
+    if classic.v != FORMAT_V2 {
+        return Err(outdated_client());
+    }
+    let id = payload.id.ok_or_else(outdated_client)?;
+    validate_id(&id).map_err(|_| {
+        ApiError::BadRequest("invalid_id", "id must be 16 random bytes, base64url".into())
+    })?;
+    let retrieval_token_hash = check_token_hash(payload.retrieval_token_hash.as_deref())?;
+    let has_passphrase = classic.salt.is_some();
+    verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+    if st.backend.secret_metadata(&id).await?.is_some() {
+        return Err(id_taken());
+    }
+
+    // Recipients bind `expires_at - created_at` into the associated data, so both come from one
+    // clock reading and equal the client's chosen lifetime.
+    let created_at = st.backend.now();
     let metadata = SecretMetadata {
         id: id.clone(),
-        mode,
+        mode: EncryptionMode::Classic,
         has_passphrase,
         expires_at: created_at + ttl,
         one_time: payload.one_time,
@@ -367,13 +409,19 @@ async fn create_secret<B: Backend>(
         file_name: None,
         file_size: None,
         created_at,
+        // Only in the indexed metadata, never in the body handed to recipients.
+        retrieval_token_hash: None,
     };
     let stored = StoredSecret {
         encrypted_data: payload.encrypted_data,
         metadata,
     };
     let body = Bytes::from(serde_json::to_vec(&stored)?);
-    st.backend.put_secret(&stored.metadata, body).await?;
+    let indexed = SecretMetadata {
+        retrieval_token_hash: Some(retrieval_token_hash),
+        ..stored.metadata.clone()
+    };
+    st.backend.put_secret(&indexed, body).await?;
     debug!(ttl, one_time = stored.metadata.one_time, "created secret");
 
     Ok((
@@ -386,10 +434,24 @@ async fn create_secret<B: Backend>(
     ))
 }
 
-async fn live_secret<B: Backend>(backend: &B, id: &str) -> Result<SecretMetadata> {
-    match backend.secret_metadata(id).await? {
-        Some(m) if m.expires_at > backend.now() => Ok(m),
-        _ => Err(ApiError::NotFound),
+/// The secret's metadata, if it is live and the request carries its retrieval token. A wrong
+/// or missing token looks the same as a missing secret.
+async fn live_secret<B: Backend>(
+    backend: &B,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<SecretMetadata> {
+    let meta = match backend.secret_metadata(id).await? {
+        Some(m) if m.expires_at > backend.now() => m,
+        _ => return Err(ApiError::NotFound),
+    };
+    match &meta.retrieval_token_hash {
+        // Stored before retrieval tokens; gone within a week of the upgrade.
+        None => Ok(meta),
+        Some(hash) => match bearer_token(headers) {
+            Some(token) if token_matches(token, hash) => Ok(meta),
+            _ => Err(ApiError::NotFound),
+        },
     }
 }
 
@@ -397,16 +459,18 @@ async fn live_secret<B: Backend>(backend: &B, id: &str) -> Result<SecretMetadata
 async fn secret_status<B: Backend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<SecretStatus>> {
-    let m = live_secret(&st.backend, &id).await?;
+    let m = live_secret(&st.backend, &id, &headers).await?;
     Ok(Json(SecretStatus::from(&m)))
 }
 
 async fn open_secret<B: Backend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    live_secret(&st.backend, &id).await?;
+    live_secret(&st.backend, &id, &headers).await?;
     let body = st
         .backend
         .open_secret(&id)
@@ -446,7 +510,7 @@ async fn email_secret<B: Backend>(
     limit(&st.backend, RateBucket::Email, &ip).await?;
     verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
 
-    let meta = live_secret(&st.backend, &id).await?;
+    let meta = live_secret(&st.backend, &id, &headers).await?;
     if !st
         .backend
         .count_secret_email(&id, EMAILS_PER_SECRET)
@@ -481,15 +545,20 @@ async fn create_request<B: Backend>(
     let ip = client_ip(&st.config, &headers, addr.as_deref());
     limit(&st.backend, RateBucket::Create, &ip).await?;
     let ttl = validate_expiration(payload.expiration)?;
+    if payload.v != Some(FORMAT_V2) {
+        return Err(outdated_client());
+    }
+    let collect_token_hash = check_token_hash(payload.collect_token_hash.as_deref())?;
     let key_bytes = base64_to_bytes(&payload.public_key).map_err(|_| {
         ApiError::BadRequest("invalid_public_key", "public key is not base64url".into())
     })?;
-    HybridPublicKey::from_bytes(&key_bytes).map_err(|_| {
+    validate_request_public_key(&key_bytes).map_err(|_| {
         ApiError::BadRequest(
             "invalid_public_key",
-            "public key is not an X25519 + ML-KEM-768 key".into(),
+            "public key is not an X-Wing (ML-KEM-768 + X25519) key".into(),
         )
     })?;
+    let reply_token_hash = token_hash(&reply_token_for_public_key(&key_bytes))?;
     let notify_email = match payload.notify_email.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(_) if st.config.email.is_none() => {
@@ -509,7 +578,6 @@ async fn create_request<B: Backend>(
     verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
 
     let id = generate_id()?;
-    let token = generate_id()?;
     let created_at = st.backend.now();
     let stored = StoredRequest {
         request: RecipientRequest {
@@ -518,7 +586,10 @@ async fn create_request<B: Backend>(
             created_at,
             expires_at: created_at + ttl,
         },
-        token: token.clone(),
+        v: FORMAT_V2,
+        token: None,
+        collect_token_hash: Some(collect_token_hash),
+        reply_token_hash: Some(reply_token_hash),
     };
     st.backend.put_request(&stored, notify_email).await?;
     debug!(ttl, "created request");
@@ -527,7 +598,6 @@ async fn create_request<B: Backend>(
         StatusCode::CREATED,
         Json(CreateRequestResponse {
             id,
-            token,
             expires_at: stored.request.expires_at,
         }),
     ))
@@ -543,8 +613,10 @@ async fn live_request<B: Backend>(backend: &B, id: &str) -> Result<backend::Requ
 async fn get_request<B: Backend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<GetRequestResponse>> {
     let record = live_request(&st.backend, &id).await?;
+    authorize(&record, &headers, Role::View)?;
     Ok(Json(GetRequestResponse {
         public_key: record.stored.request.public_key,
         expires_at: record.stored.request.expires_at,
@@ -563,12 +635,22 @@ async fn reply_to_request<B: Backend>(
     let ip = client_ip(&st.config, &headers, addr.as_deref());
     limit(&st.backend, RateBucket::Create, &ip).await?;
     let record = live_request(&st.backend, &id).await?;
+    if record.stored.v != FORMAT_V2 {
+        return Err(ApiError::Gone(
+            "outdated_request",
+            "this request link is from an older version and can't take new replies; ask for a new link".into(),
+        ));
+    }
+    authorize(&record, &headers, Role::Reply)?;
     let EncryptedData::Pqc(pqc) = &payload.encrypted_data else {
         return Err(ApiError::BadRequest(
             "invalid_payload",
             "replies must be encrypted to the request's public key".into(),
         ));
     };
+    if pqc.v != FORMAT_V2 || pqc.kem_ciphertext.is_none() {
+        return Err(outdated_client());
+    }
     let info = ReplyInfo {
         has_passphrase: pqc.salt.is_some(),
     };
@@ -604,10 +686,43 @@ async fn reply_to_request<B: Backend>(
     }
 }
 
-fn authorize(record: &backend::RequestRecord, headers: &HeaderMap) -> Result<()> {
-    match bearer_token(headers) {
-        Some(token) if tokens_match(token, &record.stored.token) => Ok(()),
-        _ => Err(ApiError::Unauthorized),
+/// Who a request route is for.
+#[derive(Clone, Copy)]
+enum Role {
+    /// Seeing the public key and whether it has a reply: the sender or the requester.
+    View,
+    /// Answering it: the sender, with the token derived from the link's fingerprint.
+    Reply,
+    /// Collecting or revoking it: the requester, with the token derived from its private key.
+    Owner,
+}
+
+fn authorize(record: &backend::RequestRecord, headers: &HeaderMap, role: Role) -> Result<()> {
+    let stored = &record.stored;
+    let token = bearer_token(headers);
+    let holds = |hash: &Option<String>| match (token, hash) {
+        (Some(t), Some(h)) => token_matches(t, h),
+        _ => false,
+    };
+    if stored.v != FORMAT_V2 {
+        // Requests made before format v2: open to view, owner token in plaintext.
+        return match role {
+            Role::View | Role::Reply => Ok(()),
+            Role::Owner => match (token, &stored.token) {
+                (Some(t), Some(expected)) if tokens_match(t, expected) => Ok(()),
+                _ => Err(ApiError::Unauthorized),
+            },
+        };
+    }
+    let ok = match role {
+        Role::View => holds(&stored.reply_token_hash) || holds(&stored.collect_token_hash),
+        Role::Reply => holds(&stored.reply_token_hash),
+        Role::Owner => holds(&stored.collect_token_hash),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
     }
 }
 
@@ -618,7 +733,7 @@ async fn collect_reply<B: Backend>(
     headers: HeaderMap,
 ) -> Result<Response> {
     let record = live_request(&st.backend, &id).await?;
-    authorize(&record, &headers)?;
+    authorize(&record, &headers, Role::Owner)?;
     match st.backend.take_reply(&id).await? {
         TakeReply::Reply(body) => {
             debug!("request collected");
@@ -638,7 +753,7 @@ async fn revoke_request<B: Backend>(
     headers: HeaderMap,
 ) -> Result<StatusCode> {
     let record = live_request(&st.backend, &id).await?;
-    authorize(&record, &headers)?;
+    authorize(&record, &headers, Role::Owner)?;
     st.backend.delete_request(&id).await?;
     debug!("request revoked");
     Ok(StatusCode::NO_CONTENT)

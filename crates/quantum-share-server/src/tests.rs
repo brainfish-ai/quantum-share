@@ -36,7 +36,7 @@ impl Backend for MemoryBackend {
     async fn put_secret(&self, meta: &SecretMetadata, body: Bytes) -> Result<()> {
         let mut m = self.inner.lock().unwrap();
         if m.secrets.contains_key(&meta.id) {
-            return Err(ApiError::internal("id collision"));
+            return Err(id_taken());
         }
         m.secrets.insert(meta.id.clone(), (meta.clone(), body, 0));
         Ok(())
@@ -205,9 +205,13 @@ async fn call_with(
     (status, json)
 }
 
+use quantum_share_core::{
+    bytes_to_base64, fingerprint, generate_id, reply_token, token_hash, RequestKey,
+};
+
 fn classic(salt: bool) -> serde_json::Value {
     let mut v = serde_json::json!({
-        "mode": "classic", "ciphertext": "Y3Q", "nonce": "bm9uY2U", "algorithm": "XChaCha20-Poly1305"
+        "mode": "classic", "v": 2, "ciphertext": "Y3Q", "nonce": "bm9uY2U", "algorithm": "xchacha20-poly1305"
     });
     if salt {
         v["salt"] = "c2FsdA".into();
@@ -215,15 +219,80 @@ fn classic(salt: bool) -> serde_json::Value {
     v
 }
 
-fn public_key() -> String {
-    let (pk, _) = quantum_share_core::pqc::generate_hybrid_keypair().unwrap();
-    quantum_share_core::utils::bytes_to_base64(&pk.to_bytes())
+/// A secret's id and retrieval token, and the create body that goes with them.
+struct NewSecret {
+    id: String,
+    auth: String,
+    body: serde_json::Value,
+}
+
+fn new_secret(extra: serde_json::Value) -> NewSecret {
+    let id = generate_id().unwrap();
+    let token = bytes_to_base64(&[7u8; 32]);
+    let mut body = serde_json::json!({
+        "id": id,
+        "retrieval_token_hash": token_hash(&token).unwrap(),
+        "encrypted_data": classic(false),
+        "expiration": 3600,
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    NewSecret {
+        id,
+        auth: format!("Bearer {token}"),
+        body,
+    }
+}
+
+async fn create_secret(app: &Router, extra: serde_json::Value) -> NewSecret {
+    let s = new_secret(extra);
+    let (status, created) = call(app, "POST", "/api/secrets", Some(s.body.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["id"], s.id.as_str());
+    s
+}
+
+/// A request's id, its owner and sender tokens, and its X-Wing key.
+struct NewRequest {
+    id: String,
+    owner: String,
+    sender: String,
+}
+
+fn request_body(extra: serde_json::Value) -> (serde_json::Value, String, String) {
+    let key = RequestKey::generate().unwrap();
+    let pk = key.public_key();
+    let mut body = serde_json::json!({
+        "v": 2,
+        "public_key": bytes_to_base64(&pk),
+        "collect_token_hash": token_hash(&key.collect_token()).unwrap(),
+        "expiration": 86400,
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        body[k] = v.clone();
+    }
+    let owner = format!("Bearer {}", key.collect_token());
+    let sender = format!("Bearer {}", reply_token(&fingerprint(&pk)).unwrap());
+    (body, owner, sender)
+}
+
+async fn create_request(app: &Router, extra: serde_json::Value) -> NewRequest {
+    let (body, owner, sender) = request_body(extra);
+    let (s, created) = call(app, "POST", "/api/requests", Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{created}");
+    assert!(created.get("token").is_none());
+    NewRequest {
+        id: created["id"].as_str().unwrap().to_string(),
+        owner,
+        sender,
+    }
 }
 
 fn pqc_reply() -> serde_json::Value {
     serde_json::json!({
-        "mode": "pqc", "ciphertext": "Y3Q", "nonce": "bm9uY2U", "ml_kem_ciphertext": "a2Vt",
-        "ephemeral_x25519_public": "eDI1NTE5", "algorithm": "ML-KEM-768+X25519"
+        "mode": "pqc", "v": 2, "ciphertext": "Y3Q", "nonce": "bm9uY2U", "kem_ciphertext": "a2Vt",
+        "algorithm": "x-wing-xchacha20-poly1305"
     })
 }
 
@@ -291,50 +360,96 @@ fn config_needs_public_url_for_email() {
 #[tokio::test]
 async fn one_time_secret_opens_once() {
     let app = router(MemoryBackend::default(), Config::default());
-    let (s, created) = call(
-        &app,
-        "POST",
-        "/api/secrets",
-        Some(serde_json::json!({
-            "encrypted_data": classic(false), "expiration": 3600
-        })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::CREATED);
-    assert_eq!(created["one_time"], true);
-    let id = created["id"].as_str().unwrap();
+    let secret = create_secret(&app, serde_json::json!({})).await;
+    let id = &secret.id;
+    let auth = [("authorization", secret.auth.as_str())];
 
-    let (s, status) = call(&app, "GET", &format!("/api/secrets/{id}"), None).await;
+    let (s, status) = call_with(&app, "GET", &format!("/api/secrets/{id}"), None, &auth).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(status["has_passphrase"], false);
 
-    let (s, opened) = call(&app, "POST", &format!("/api/secrets/{id}/open"), None).await;
+    let (s, opened) = call_with(
+        &app,
+        "POST",
+        &format!("/api/secrets/{id}/open"),
+        None,
+        &auth,
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(opened["encrypted_data"]["ciphertext"], "Y3Q");
-    assert_eq!(opened["metadata"]["id"], id);
+    assert_eq!(opened["metadata"]["id"], id.as_str());
+    assert_eq!(
+        opened["metadata"]["expires_at"].as_i64().unwrap()
+            - opened["metadata"]["created_at"].as_i64().unwrap(),
+        3600,
+        "recipients bind this lifetime into the associated data"
+    );
+    assert!(
+        opened["metadata"].get("retrieval_token_hash").is_none(),
+        "the token hash must not reach recipients"
+    );
 
-    let (s, err) = call(&app, "POST", &format!("/api/secrets/{id}/open"), None).await;
+    let (s, err) = call_with(
+        &app,
+        "POST",
+        &format!("/api/secrets/{id}/open"),
+        None,
+        &auth,
+    )
+    .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     assert_eq!(err["error"], "not_found");
 }
 
 #[tokio::test]
-async fn concurrent_opens_of_a_one_time_secret_succeed_once() {
+async fn secrets_need_their_retrieval_token() {
     let app = router(MemoryBackend::default(), Config::default());
-    let (_, created) = call(
+    let secret = create_secret(&app, serde_json::json!({})).await;
+    let id = &secret.id;
+    let wrong = format!("Bearer {}", bytes_to_base64(&[8u8; 32]));
+    for headers in [
+        vec![],
+        vec![("authorization", wrong.as_str())],
+        vec![("authorization", "Bearer not-a-token")],
+    ] {
+        let (s, _) = call_with(&app, "GET", &format!("/api/secrets/{id}"), None, &headers).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        let (s, _) = call_with(
+            &app,
+            "POST",
+            &format!("/api/secrets/{id}/open"),
+            None,
+            &headers,
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "a wrong token must not burn it");
+    }
+    let (s, _) = call_with(
         &app,
         "POST",
-        "/api/secrets",
-        Some(serde_json::json!({
-            "encrypted_data": classic(false), "expiration": 3600, "one_time": true
-        })),
+        &format!("/api/secrets/{id}/open"),
+        None,
+        &[("authorization", &secret.auth)],
     )
     .await;
-    let uri = format!("/api/secrets/{}/open", created["id"].as_str().unwrap());
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn concurrent_opens_of_a_one_time_secret_succeed_once() {
+    let app = router(MemoryBackend::default(), Config::default());
+    let secret = create_secret(&app, serde_json::json!({ "one_time": true })).await;
+    let uri = format!("/api/secrets/{}/open", secret.id);
     let opens = (0..25).map(|_| {
         let app = app.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { call(&app, "POST", &uri, None).await.0 })
+        let auth = secret.auth.clone();
+        tokio::spawn(async move {
+            call_with(&app, "POST", &uri, None, &[("authorization", &auth)])
+                .await
+                .0
+        })
     });
     let mut ok = 0;
     for h in opens {
@@ -350,15 +465,27 @@ async fn concurrent_opens_of_a_one_time_secret_succeed_once() {
 #[tokio::test]
 async fn multi_view_secret_and_validation() {
     let app = router(MemoryBackend::default(), Config::default());
-    let (_, created) = call(&app, "POST", "/api/secrets", Some(serde_json::json!({
-        "encrypted_data": classic(true), "expiration": 604800, "one_time": false, "is_file": true
-    }))).await;
-    let id = created["id"].as_str().unwrap();
+    let secret = create_secret(
+        &app,
+        serde_json::json!({
+            "encrypted_data": classic(true), "expiration": 604800, "one_time": false, "is_file": true
+        }),
+    )
+    .await;
+    let id = &secret.id;
+    let auth = [("authorization", secret.auth.as_str())];
     for _ in 0..2 {
-        let (s, _) = call(&app, "POST", &format!("/api/secrets/{id}/open"), None).await;
+        let (s, _) = call_with(
+            &app,
+            "POST",
+            &format!("/api/secrets/{id}/open"),
+            None,
+            &auth,
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
     }
-    let (_, status) = call(&app, "GET", &format!("/api/secrets/{id}"), None).await;
+    let (_, status) = call_with(&app, "GET", &format!("/api/secrets/{id}"), None, &auth).await;
     assert_eq!(status["has_passphrase"], true);
     assert_eq!(status["is_file"], true);
 
@@ -366,9 +493,7 @@ async fn multi_view_secret_and_validation() {
         &app,
         "POST",
         "/api/secrets",
-        Some(serde_json::json!({
-            "encrypted_data": classic(false), "expiration": 60
-        })),
+        Some(new_secret(serde_json::json!({ "expiration": 60 })).body),
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
@@ -376,67 +501,258 @@ async fn multi_view_secret_and_validation() {
 }
 
 #[tokio::test]
-async fn request_reply_collect() {
+async fn create_checks_ids_tokens_and_format() {
     let app = router(MemoryBackend::default(), Config::default());
-    let (s, created) = call(
+    let secret = create_secret(&app, serde_json::json!({})).await;
+
+    // The same id again.
+    let (s, err) = call(
         &app,
         "POST",
-        "/api/requests",
-        Some(serde_json::json!({
-            "public_key": public_key(), "expiration": 86400
-        })),
+        "/api/secrets",
+        Some(new_secret(serde_json::json!({ "id": secret.id })).body),
     )
     .await;
-    assert_eq!(s, StatusCode::CREATED);
-    let id = created["id"].as_str().unwrap();
-    let token = created["token"].as_str().unwrap();
-    let auth = format!("Bearer {token}");
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(err["error"], "id_taken");
+
+    let mut v1 = classic(false);
+    v1.as_object_mut().unwrap().remove("v");
+    let cases = [
+        (serde_json::json!({ "id": "short" }), "invalid_id"),
+        (serde_json::json!({ "id": null }), "outdated_client"),
+        (
+            serde_json::json!({ "retrieval_token_hash": null }),
+            "outdated_client",
+        ),
+        (
+            serde_json::json!({ "retrieval_token_hash": "abc" }),
+            "invalid_token_hash",
+        ),
+        (
+            serde_json::json!({ "encrypted_data": v1 }),
+            "outdated_client",
+        ),
+        (
+            serde_json::json!({ "encrypted_data": pqc_reply() }),
+            "invalid_payload",
+        ),
+    ];
+    for (extra, code) in cases {
+        let (s, err) = call(&app, "POST", "/api/secrets", Some(new_secret(extra).body)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{code}");
+        assert_eq!(err["error"], code);
+    }
+}
+
+#[tokio::test]
+async fn secrets_stored_before_tokens_still_open() {
+    let backend = MemoryBackend::default();
+    let app = router(backend.clone(), Config::default());
+    let id = generate_id().unwrap();
+    let meta = SecretMetadata {
+        id: id.clone(),
+        mode: EncryptionMode::Classic,
+        has_passphrase: false,
+        expires_at: backend.now() + 3600,
+        one_time: true,
+        is_file: false,
+        file_name: None,
+        file_size: None,
+        created_at: backend.now(),
+        retrieval_token_hash: None,
+    };
+    let mut v1 = classic(false);
+    v1.as_object_mut().unwrap().remove("v");
+    let body = serde_json::json!({ "encrypted_data": v1, "metadata": meta });
+    backend
+        .put_secret(&meta, Bytes::from(body.to_string()))
+        .await
+        .unwrap();
+
+    let (s, _) = call(&app, "GET", &format!("/api/secrets/{id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, opened) = call(&app, "POST", &format!("/api/secrets/{id}/open"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(opened["encrypted_data"].get("v").is_none());
+}
+
+#[tokio::test]
+async fn request_reply_collect() {
+    let app = router(MemoryBackend::default(), Config::default());
+    let r = create_request(&app, serde_json::json!({})).await;
+    let id = &r.id;
+    let owner = [("authorization", r.owner.as_str())];
+    let sender = [("authorization", r.sender.as_str())];
 
     let (s, _) = call_with(
         &app,
         "POST",
         &format!("/api/requests/{id}/collect"),
         None,
-        &[("authorization", &auth)],
+        &owner,
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
 
+    // Without the token from the link's fingerprint, the request is invisible.
+    let (s, _) = call(&app, "GET", &format!("/api/requests/{id}"), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     let (s, _) = call(
         &app,
         "POST",
         &format!("/api/requests/{id}/reply"),
-        Some(serde_json::json!({
-            "encrypted_data": classic(false)
-        })),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply() })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // The owner's token can see it but not answer it.
+    let (s, _) = call_with(&app, "GET", &format!("/api/requests/{id}"), None, &owner).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/reply"),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply() })),
+        &owner,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (s, view) = call_with(&app, "GET", &format!("/api/requests/{id}"), None, &sender).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(view["fulfilled"], false);
+
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/reply"),
+        Some(serde_json::json!({ "encrypted_data": classic(false) })),
+        &sender,
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-
-    let (s, _) = call(
+    let mut v1_reply = pqc_reply();
+    v1_reply["v"] = 1.into();
+    let (s, err) = call_with(
         &app,
         "POST",
         &format!("/api/requests/{id}/reply"),
-        Some(serde_json::json!({
-            "encrypted_data": pqc_reply(), "is_file": true
-        })),
+        Some(serde_json::json!({ "encrypted_data": v1_reply })),
+        &sender,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"], "outdated_client");
+
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/reply"),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply(), "is_file": true })),
+        &sender,
     )
     .await;
     assert_eq!(s, StatusCode::CREATED);
-    let (s, _) = call(
+    let (s, _) = call_with(
         &app,
         "POST",
         &format!("/api/requests/{id}/reply"),
-        Some(serde_json::json!({
-            "encrypted_data": pqc_reply()
-        })),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply() })),
+        &sender,
     )
     .await;
     assert_eq!(s, StatusCode::CONFLICT);
 
-    let (_, status) = call(&app, "GET", &format!("/api/requests/{id}"), None).await;
+    let (_, status) = call_with(&app, "GET", &format!("/api/requests/{id}"), None, &owner).await;
     assert_eq!(status["fulfilled"], true);
 
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/collect"),
+        None,
+        &sender,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "the sender can't collect");
+    let (s, reply) = call_with(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/collect"),
+        None,
+        &owner,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(reply["is_file"], true);
+    let (s, _) = call_with(&app, "GET", &format!("/api/requests/{id}"), None, &owner).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn create_request_checks_key_and_format() {
+    let app = router(MemoryBackend::default(), Config::default());
+    let (mut low_order, _, _) = request_body(serde_json::json!({}));
+    let mut pk =
+        quantum_share_core::base64_to_bytes(low_order["public_key"].as_str().unwrap()).unwrap();
+    let n = pk.len();
+    pk[n - 32..].fill(0);
+    low_order["public_key"] = bytes_to_base64(&pk).into();
+
+    // v1 keys are the same length as X-Wing keys; `v` is what tells them apart. These bytes fail
+    // the ML-KEM-768 modulus check.
+    let not_ml_kem = bytes_to_base64(&[0xffu8; 1216]);
+    let cases = [
+        (
+            request_body(serde_json::json!({ "v": null })).0,
+            "outdated_client",
+        ),
+        (
+            request_body(serde_json::json!({ "collect_token_hash": null })).0,
+            "outdated_client",
+        ),
+        (
+            request_body(serde_json::json!({ "public_key": not_ml_kem })).0,
+            "invalid_public_key",
+        ),
+        (low_order, "invalid_public_key"),
+    ];
+    for (body, code) in cases {
+        let (s, err) = call(&app, "POST", "/api/requests", Some(body)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{code}");
+        assert_eq!(err["error"], code);
+    }
+}
+
+#[tokio::test]
+async fn requests_from_before_v2_can_be_collected_but_not_answered() {
+    let backend = MemoryBackend::default();
+    let app = router(backend.clone(), Config::default());
+    let id = generate_id().unwrap();
+    let legacy: StoredRequest = serde_json::from_value(serde_json::json!({
+        "request": {
+            "request_id": id, "public_key": "a2V5",
+            "created_at": backend.now(), "expires_at": backend.now() + 3600
+        },
+        "token": "legacy-token"
+    }))
+    .unwrap();
+    assert_eq!(legacy.v, 1);
+    backend.put_request(&legacy, None).await.unwrap();
+
+    let (s, view) = call(&app, "GET", &format!("/api/requests/{id}"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(view["public_key"], "a2V5");
+    let (s, err) = call(
+        &app,
+        "POST",
+        &format!("/api/requests/{id}/reply"),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply() })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::GONE);
+    assert_eq!(err["error"], "outdated_request");
     let (s, _) = call_with(
         &app,
         "POST",
@@ -446,18 +762,15 @@ async fn request_reply_collect() {
     )
     .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, reply) = call_with(
+    let (s, _) = call_with(
         &app,
-        "POST",
-        &format!("/api/requests/{id}/collect"),
+        "DELETE",
+        &format!("/api/requests/{id}"),
         None,
-        &[("authorization", &auth)],
+        &[("authorization", "Bearer legacy-token")],
     )
     .await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(reply["is_file"], true);
-    let (s, _) = call(&app, "GET", &format!("/api/requests/{id}"), None).await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(s, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -466,33 +779,19 @@ async fn email_is_unavailable_without_config() {
     let (_, config) = call(&app, "GET", "/api/config", None).await;
     assert_eq!(config["email"], false);
     assert_eq!(config["public_url"], serde_json::Value::Null);
-    let (_, created) = call(
+    let secret = create_secret(&app, serde_json::json!({})).await;
+    let (s, err) = call_with(
         &app,
         "POST",
-        "/api/secrets",
-        Some(serde_json::json!({
-            "encrypted_data": classic(false), "expiration": 3600
-        })),
-    )
-    .await;
-    let (s, err) = call(
-        &app,
-        "POST",
-        &format!("/api/secrets/{}/email", created["id"].as_str().unwrap()),
+        &format!("/api/secrets/{}/email", secret.id),
         Some(serde_json::json!({ "to": "a@example.com" })),
+        &[("authorization", &secret.auth)],
     )
     .await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(err["error"], "email_unavailable");
-    let (s, _) = call(
-        &app,
-        "POST",
-        "/api/requests",
-        Some(serde_json::json!({
-            "public_key": public_key(), "expiration": 3600, "notify_email": "a@example.com"
-        })),
-    )
-    .await;
+    let (body, _, _) = request_body(serde_json::json!({ "notify_email": "a@example.com" }));
+    let (s, _) = call(&app, "POST", "/api/requests", Some(body)).await;
     assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
 }
 
@@ -506,34 +805,10 @@ async fn emailed_link_has_no_key_unless_asked() {
         config["public_url"],
         email_config().public_url.unwrap().as_str()
     );
-    let (_, created) = call(
-        &app,
-        "POST",
-        "/api/secrets",
-        Some(serde_json::json!({
-            "encrypted_data": classic(false), "expiration": 3600
-        })),
-    )
-    .await;
-    let id = created["id"].as_str().unwrap();
+    let secret = create_secret(&app, serde_json::json!({})).await;
+    let id = &secret.id;
     let uri = format!("/api/secrets/{id}/email");
-
-    let (s, _) = call(
-        &app,
-        "POST",
-        &uri,
-        Some(serde_json::json!({ "to": "a@example.com, b@example.com" })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _) = call(
-        &app,
-        "POST",
-        &uri,
-        Some(serde_json::json!({ "to": "a@example.com", "key": "not a key!" })),
-    )
-    .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let auth = [("authorization", secret.auth.as_str())];
 
     let (s, _) = call(
         &app,
@@ -542,13 +817,46 @@ async fn emailed_link_has_no_key_unless_asked() {
         Some(serde_json::json!({ "to": "a@example.com" })),
     )
     .await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "emailing needs the retrieval token"
+    );
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "to": "a@example.com, b@example.com" })),
+        &auth,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "to": "a@example.com", "key": "not a key!" })),
+        &auth,
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, _) = call_with(
+        &app,
+        "POST",
+        &uri,
+        Some(serde_json::json!({ "to": "a@example.com" })),
+        &auth,
+    )
+    .await;
     assert_eq!(s, StatusCode::ACCEPTED);
     let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let (s, _) = call(
+    let (s, _) = call_with(
         &app,
         "POST",
         &uri,
         Some(serde_json::json!({ "to": "a@example.com", "key": key })),
+        &auth,
     )
     .await;
     assert_eq!(s, StatusCode::ACCEPTED);
@@ -572,31 +880,41 @@ async fn emailed_link_has_no_key_unless_asked() {
     assert_eq!(sent[0]["to"][0], "a@example.com");
 
     // The third email uses up the per-secret budget.
-    let (s, _) = call(
+    let (s, _) = call_with(
         &app,
         "POST",
         &uri,
         Some(serde_json::json!({ "to": "a@example.com" })),
+        &auth,
     )
     .await;
     assert_eq!(s, StatusCode::ACCEPTED);
-    let (s, err) = call(
+    let (s, err) = call_with(
         &app,
         "POST",
         &uri,
         Some(serde_json::json!({ "to": "a@example.com" })),
+        &auth,
     )
     .await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(err["error"], "rate_limited");
 
     // The opened secret can't be emailed.
-    call(&app, "POST", &format!("/api/secrets/{id}/open"), None).await;
-    let (s, _) = call(
+    call_with(
+        &app,
+        "POST",
+        &format!("/api/secrets/{id}/open"),
+        None,
+        &auth,
+    )
+    .await;
+    let (s, _) = call_with(
         &app,
         "POST",
         &uri,
         Some(serde_json::json!({ "to": "a@example.com" })),
+        &auth,
     )
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -606,23 +924,17 @@ async fn emailed_link_has_no_key_unless_asked() {
 async fn reply_notifies_the_requester_once() {
     let backend = MemoryBackend::default();
     let app = router(backend.clone(), email_config());
-    let (_, created) = call(
+    let r = create_request(
         &app,
-        "POST",
-        "/api/requests",
-        Some(serde_json::json!({
-            "public_key": public_key(), "expiration": 3600, "notify_email": "me@example.com"
-        })),
+        serde_json::json!({ "notify_email": "me@example.com" }),
     )
     .await;
-    let id = created["id"].as_str().unwrap();
-    let (s, _) = call(
+    let (s, _) = call_with(
         &app,
         "POST",
-        &format!("/api/requests/{id}/reply"),
-        Some(serde_json::json!({
-            "encrypted_data": pqc_reply()
-        })),
+        &format!("/api/requests/{}/reply", r.id),
+        Some(serde_json::json!({ "encrypted_data": pqc_reply() })),
+        &[("authorization", &r.sender)],
     )
     .await;
     assert_eq!(s, StatusCode::CREATED);
@@ -635,7 +947,7 @@ async fn reply_notifies_the_requester_once() {
         .as_str()
         .unwrap()
         .contains("https://share.example.com/request"));
-    assert!(m.requests[id].1.is_none(), "address kept after sending");
+    assert!(m.requests[&r.id].1.is_none(), "address kept after sending");
 }
 
 #[tokio::test]
@@ -645,10 +957,21 @@ async fn rate_limit_and_turnstile() {
         ..Default::default()
     };
     let app = router(backend, Config::default());
-    let body = serde_json::json!({ "encrypted_data": classic(false), "expiration": 3600 });
-    let (s, _) = call(&app, "POST", "/api/secrets", Some(body.clone())).await;
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/secrets",
+        Some(new_secret(serde_json::json!({})).body),
+    )
+    .await;
     assert_eq!(s, StatusCode::CREATED);
-    let (s, _) = call(&app, "POST", "/api/secrets", Some(body.clone())).await;
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/secrets",
+        Some(new_secret(serde_json::json!({})).body),
+    )
+    .await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
 
     let config = Config {
@@ -662,6 +985,7 @@ async fn rate_limit_and_turnstile() {
     let refusing = router(MemoryBackend::default(), config.clone());
     let (_, c) = call(&refusing, "GET", "/api/config", None).await;
     assert_eq!(c["turnstile_site_key"], "site");
+    let body = new_secret(serde_json::json!({})).body;
     let (s, err) = call(&refusing, "POST", "/api/secrets", Some(body.clone())).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_eq!(err["error"], "turnstile_failed");

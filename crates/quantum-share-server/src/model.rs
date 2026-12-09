@@ -7,6 +7,12 @@ fn default_true() -> bool {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateSecretRequest {
+    /// Chosen by the client, because the ciphertext binds it: 16 random bytes, base64url.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Hash of the retrieval token derived from the link key.
+    #[serde(default)]
+    pub retrieval_token_hash: Option<String>,
     pub encrypted_data: EncryptedData,
     pub expiration: i64,
     #[serde(default = "default_true")]
@@ -53,8 +59,14 @@ impl From<&SecretMetadata> for SecretStatus {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRequestRequest {
-    /// Base64url hybrid public key (X25519 || ML-KEM-768)
+    /// Format version of the key. Clients from before format v2 send none.
+    #[serde(default)]
+    pub v: Option<u8>,
+    /// Base64url X-Wing public key (ML-KEM-768 || X25519)
     pub public_key: String,
+    /// Hash of the collect token derived from the request's private key.
+    #[serde(default)]
+    pub collect_token_hash: Option<String>,
     pub expiration: i64,
     /// Where to send a notice when someone replies. Deleted once the notice is sent.
     #[serde(default)]
@@ -64,15 +76,28 @@ pub struct CreateRequestRequest {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CreateRequestResponse {
     pub id: String,
-    /// Needed to collect or revoke the request. Kept by the recipient only.
-    pub token: String,
     pub expires_at: i64,
+}
+
+fn format_v1() -> u8 {
+    quantum_share_core::FORMAT_V1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredRequest {
     pub request: RecipientRequest,
-    pub token: String,
+    /// Requests from before format v2 have none.
+    #[serde(default = "format_v1")]
+    pub v: u8,
+    /// v1: the plaintext collect token the server issued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// v2: hash of the token the requester collects and revokes with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collect_token_hash: Option<String>,
+    /// v2: hash of the token derived from the link's fingerprint, needed to see and answer it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_token_hash: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -101,7 +101,7 @@ impl Backend for RedisBackend {
     async fn put_secret(&self, meta: &SecretMetadata, body: Bytes) -> Result<()> {
         let ttl = meta.expires_at - now();
         if !self.set_new(secret_key(&meta.id), body, ttl).await? {
-            return Err(ApiError::internal("id collision"));
+            return Err(quantum_share_server::id_taken());
         }
         let meta_json = serde_json::to_string(meta)?;
         self.set_new(secret_meta_key(&meta.id), meta_json, ttl)
@@ -154,7 +154,7 @@ impl Backend for RedisBackend {
             .set_new(request_key(id), serde_json::to_string(stored)?, ttl)
             .await?
         {
-            return Err(ApiError::internal("id collision"));
+            return Err(quantum_share_server::id_taken());
         }
         if let Some(addr) = notify_email {
             self.set_new(notify_key(id), addr, ttl).await?;

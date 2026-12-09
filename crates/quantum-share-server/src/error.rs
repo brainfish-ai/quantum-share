@@ -16,6 +16,8 @@ pub enum ApiError {
     /// A feature that this deployment has not configured, or an upstream service that failed.
     Unavailable(&'static str, String),
     Forbidden(&'static str, String),
+    /// Something that exists but can no longer be used, such as a request from an older version.
+    Gone(&'static str, String),
     NotFound,
     Unauthorized,
     TooManyRequests,
@@ -66,6 +68,7 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(code, msg) => (StatusCode::CONFLICT, code, msg),
             ApiError::Unavailable(code, msg) => (StatusCode::SERVICE_UNAVAILABLE, code, msg),
             ApiError::Forbidden(code, msg) => (StatusCode::FORBIDDEN, code, msg),
+            ApiError::Gone(code, msg) => (StatusCode::GONE, code, msg),
             ApiError::NotFound => (
                 StatusCode::NOT_FOUND,
                 "not_found",
