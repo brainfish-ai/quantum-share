@@ -367,18 +367,21 @@ pub struct PostToSlackRequest {
     pub link: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Serialize)]
 struct SlackPostMessageRequest {
     channel: String,
     text: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Deserialize)]
 struct SlackPostMessageResponse {
     ok: bool,
     error: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Deserialize)]
 struct SlackConversationOpenResponse {
     ok: bool,
@@ -386,16 +389,25 @@ struct SlackConversationOpenResponse {
     channel: Option<SlackChannel>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Deserialize)]
 struct SlackChannel {
     id: String,
 }
 
-/// Post a secret link to Slack
-pub async fn post_to_slack<B: SlackBackend>(
-    State(state): State<SlackState<B>>,
-    Json(payload): Json<PostToSlackRequest>,
-) -> Result<StatusCode> {
+/// Verified context information needed for posting to Slack
+pub struct VerifiedSlackContext {
+    pub bot_token: String,
+    pub channel: Option<String>,
+    pub user_id: String,
+    pub link: String,
+}
+
+/// Shared logic for posting to Slack - returns verified context for caller to complete
+pub async fn post_to_slack_shared<B: SlackBackend>(
+    state: SlackState<B>,
+    payload: PostToSlackRequest,
+) -> Result<VerifiedSlackContext> {
     // Verify and consume context token (single-use)
     let context = verify_context_token(&state.config, &payload.token)?;
 
@@ -424,21 +436,49 @@ pub async fn post_to_slack<B: SlackBackend>(
         &state.config.token_encryption_key,
     )?;
 
-    // Determine channel: either from context.target or DM to context.user_id
-    let channel = if let Some(target) = &context.target {
-        // Post to specified channel or user
-        target.clone()
-    } else {
-        // Open DM with the user
-        open_dm(&bot_token, &context.user_id).await?
-    };
-
-    // Post the link
-    post_message(&bot_token, &channel, &payload.link).await?;
-
-    Ok(StatusCode::OK)
+    Ok(VerifiedSlackContext {
+        bot_token,
+        channel: context.target,
+        user_id: context.user_id,
+        link: payload.link,
+    })
 }
 
+/// Post a secret link to Slack
+pub async fn post_to_slack<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+    Json(payload): Json<PostToSlackRequest>,
+) -> Response {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        match post_to_slack_shared(state, payload).await {
+            Ok(ctx) => {
+                let channel = if let Some(ch) = ctx.channel {
+                    ch
+                } else {
+                    match open_dm(&ctx.bot_token, &ctx.user_id).await {
+                        Ok(ch) => ch,
+                        Err(e) => return e.into_response(),
+                    }
+                };
+
+                match post_message(&ctx.bot_token, &channel, &ctx.link).await {
+                    Ok(()) => StatusCode::OK.into_response(),
+                    Err(e) => e.into_response(),
+                }
+            }
+            Err(e) => e.into_response(),
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Worker wasm32 build should not reach this route - handled in Worker entrypoint
+        let _ = (state, payload);
+        StatusCode::NOT_IMPLEMENTED.into_response()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn open_dm(bot_token: &str, user_id: &str) -> Result<String> {
     let client = reqwest::Client::new();
     let response: SlackConversationOpenResponse = client
@@ -466,6 +506,7 @@ async fn open_dm(bot_token: &str, user_id: &str) -> Result<String> {
         .id)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> {
     let client = reqwest::Client::new();
     let response: SlackPostMessageResponse = client

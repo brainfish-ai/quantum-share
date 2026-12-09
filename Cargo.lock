@@ -1684,6 +1684,7 @@ version = "1.0.0"
 dependencies = [
  "axum",
  "bytes",
+ "http-body-util",
  "quantum-share-core",
  "quantum-share-server",
  "serde",
