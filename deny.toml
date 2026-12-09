@@ -2,11 +2,13 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [advisories]
-# Ignore specific advisories
+# Ignore specific advisories with security justification
 ignore = [
-    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 vulnerability
-    # We only use x25519-dalek which uses x-only operations (unaffected per advisory)
-    # "x-only multiplication used in x25519-dalek is unaffected"
+    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 Scalar Multiplication Bug
+    # Justification: We only use x25519-dalek for X25519 key exchange (Montgomery curve x-only operations).
+    # Per the advisory: "x-only multiplication used in x25519-dalek is unaffected"
+    # The vulnerability only affects Edwards/Ristretto point operations with AVX-512 backend.
+    # See SECURITY.md for full analysis.
     "RUSTSEC-2026-0620",
 ]
 
