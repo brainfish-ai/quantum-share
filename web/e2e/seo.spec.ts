@@ -71,7 +71,7 @@ test.describe('home page head @desktop-only', () => {
 
   test('each indexed page has its own title, description and canonical', async ({ page }) => {
     const seen = new Set<string>();
-    for (const path of ['/', '/upload', '/request', '/how-it-works']) {
+    for (const path of ['/', '/upload', '/request', '/how-it-works', '/security']) {
       await page.goto(path);
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', SITE + path);
       await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
@@ -133,10 +133,10 @@ test.describe('site files @desktop-only', () => {
       expect(robots).toContain(line);
     }
     const sitemap = await (await request.get('/sitemap.xml')).text();
-    expect([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual([`${SITE}/`, `${SITE}/how-it-works`]);
+    expect([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual([`${SITE}/`, `${SITE}/how-it-works`, `${SITE}/security`]);
     const llms = await (await request.get('/llms.txt')).text();
     expect(llms).toMatch(/^# Quantum Share by Brainfish\n\n> /);
-    for (const term of ['XChaCha20-Poly1305', 'X-Wing', 'X25519 + ML-KEM-768', 'Argon2id', 'HKDF-SHA3-256', 'https://github.com/brainfish-ai/quantum-share']) {
+    for (const term of ['XChaCha20-Poly1305', 'X-Wing', 'X25519 + ML-KEM-768', 'Argon2id', 'HKDF-SHA3-256', 'https://github.com/brainfish-ai/quantum-share', `${SITE}/security`]) {
       expect(llms).toContain(term);
     }
   });

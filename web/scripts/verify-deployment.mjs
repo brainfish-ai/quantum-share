@@ -18,7 +18,8 @@ const expected = (await readFile(manifest, 'utf8'))
 
 let bad = 0;
 for (const { hash, path } of expected) {
-  const url = new URL(path === 'index.html' ? '/' : `/${path}`, origin);
+  const page = path === 'index.html' ? '/' : path.endsWith('.html') ? `/${path.slice(0, -5)}` : `/${path}`;
+  const url = new URL(page, origin);
   const res = await fetch(url, { headers: { 'cache-control': 'no-cache' } });
   const actual = res.ok ? createHash('sha256').update(Buffer.from(await res.arrayBuffer())).digest('hex') : null;
   if (actual !== hash) {

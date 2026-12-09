@@ -92,7 +92,11 @@ export default function HowItWorksPage() {
     <Card className="max-w-3xl">
       <PageHead title="How it works" scene={<IsoScene state="locked" />}>
         Quantum Share encrypts in your browser and stores only the ciphertext. Here's what happens to a secret and
-        what the server can see.
+        what the server can see. For the cryptography in depth, read{' '}
+        <Link to="/security" className="link">
+          how Quantum Share keeps a secret
+        </Link>
+        .
       </PageHead>
       <div className="mt-8 space-y-8">
         <Section title="Sending a secret">
@@ -183,7 +187,11 @@ export default function HowItWorksPage() {
         <Section title="What it can't protect against">
           <p>
             Encryption doesn't help if the sender's or recipient's device is compromised, or if the full link is
-            forwarded to someone else. Once a recipient has read a secret, they can copy it.
+            forwarded to someone else. Once a recipient has read a secret, they can copy it. The{' '}
+            <Link to="/security#limits" className="link">
+              threat model
+            </Link>{' '}
+            covers the rest.
           </p>
         </Section>
 

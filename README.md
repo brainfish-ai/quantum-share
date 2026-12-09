@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://share.brainfish.ai"><strong>Live site</strong></a> ·
   <a href="https://share.brainfish.ai/how-it-works">How it works</a> ·
-  <a href="SECURITY.md">Security</a> ·
+  <a href="https://share.brainfish.ai/security">Security</a> ·
   <a href="https://github.com/brainfish-ai/quantum-share/releases">Releases</a>
 </p>
 

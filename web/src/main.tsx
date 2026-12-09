@@ -8,9 +8,10 @@ import OpenPage, { openLoader } from './pages/Open';
 import RequestPage, { RequestDetailPage, requestDetailLoader, requestsLoader } from './pages/Request';
 import ReplyPage, { replyLoader } from './pages/Reply';
 import HowItWorksPage from './pages/HowItWorks';
+import SecurityPage from './pages/Security';
 import ErrorPage, { NotFound } from './pages/ErrorPage';
 import { setHead } from './lib/head';
-import type { PageMeta } from './lib/site';
+import { ARTICLE, type PageMeta } from './lib/site';
 
 const page = (meta: PageMeta) => ({ handle: meta });
 
@@ -53,6 +54,11 @@ const router = createBrowserRouter([
               description: 'How Quantum Share encrypts in your browser, what the server stores, and why it uses post-quantum cryptography.',
               canonical: '/how-it-works',
             }),
+          },
+          {
+            path: ARTICLE.path,
+            element: <SecurityPage />,
+            ...page({ title: ARTICLE.headline, description: ARTICLE.description, canonical: ARTICLE.path }),
           },
           { path: '*', element: <NotFound />, ...page({ title: 'Page not found' }) },
         ],

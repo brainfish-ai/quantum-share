@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { jsonLd } from './src/lib/site.ts';
+import { ARTICLE, SITE_NAME, SITE_URL, articleJsonLd, jsonLd } from './src/lib/site.ts';
 
 const api = process.env.QS_API_URL ?? 'http://localhost:3000';
 const proxy = {
@@ -39,10 +39,51 @@ const noindex: Connect.NextHandleFunction = (req, res, next) => {
   next();
 };
 
+const ldScript = (data: object) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
+const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+/** Replaces one head tag of the built index.html, failing the build if it isn't there. */
+function swap(html: string, pattern: RegExp, tag: string) {
+  if (!pattern.test(html)) throw new Error(`index.html has no tag matching ${pattern}`);
+  return html.replace(pattern, tag);
+}
+
+/**
+ * The article's own HTML: index.html with its title, description, canonical, share card and
+ * TechArticle JSON-LD, so link previews and crawlers that don't run JavaScript see the article.
+ * Cloudflare and nginx serve security.html at /security.
+ */
+function articleHtml(index: string) {
+  const url = SITE_URL + ARTICLE.path;
+  const title = `${ARTICLE.headline} · ${SITE_NAME}`;
+  const meta = (key: 'name' | 'property', name: string, content: string) => [
+    new RegExp(`<meta\\s+${key}="${name}"\\s+content="[^"]*"\\s*/?>`),
+    `<meta ${key}="${name}" content="${attr(content)}" />`,
+  ] as const;
+  const swaps = [
+    [/<title>[^<]*<\/title>/, `<title>${attr(title)}</title>`],
+    meta('name', 'description', ARTICLE.description),
+    [/<link rel="canonical" href="[^"]*"\s*\/?>/, `<link rel="canonical" href="${url}" />`],
+    meta('property', 'og:type', 'article'),
+    meta('property', 'og:url', url),
+    meta('property', 'og:title', ARTICLE.headline),
+    meta('property', 'og:description', ARTICLE.description),
+    meta('property', 'og:image', SITE_URL + ARTICLE.image),
+    meta('property', 'og:image:alt', ARTICLE.imageAlt),
+    meta('name', 'twitter:title', ARTICLE.headline),
+    meta('name', 'twitter:description', ARTICLE.description),
+    meta('name', 'twitter:image', SITE_URL + ARTICLE.image),
+    meta('name', 'twitter:image:alt', ARTICLE.imageAlt),
+    [/<\/head>/, `  ${ldScript(articleJsonLd())}\n  </head>`],
+  ] as const;
+  return swaps.reduce((html, [pattern, tag]) => swap(html, pattern, tag), index);
+}
+
 /** Structured data for answer engines, from the same source as the visible FAQ. */
 function site(): Plugin {
   return {
     name: 'quantum-share-site',
+    enforce: 'post',
     transformIndexHtml: () =>
       jsonLd().map((data) => ({
         tag: 'script',
@@ -50,6 +91,14 @@ function site(): Plugin {
         children: JSON.stringify(data).replace(/</g, '\\u003c'),
         injectTo: 'head' as const,
       })),
+    generateBundle: {
+      order: 'post',
+      handler(_, bundle) {
+        const index = bundle['index.html'];
+        if (index?.type !== 'asset') throw new Error('no index.html in the bundle');
+        this.emitFile({ type: 'asset', fileName: 'security.html', source: articleHtml(String(index.source)) });
+      },
+    },
     configureServer: (server) => void server.middlewares.use(noindex),
     configurePreviewServer: (server) => void server.middlewares.use(noindex),
   };
