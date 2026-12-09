@@ -186,13 +186,13 @@ mod tests {
     #[wasm_bindgen_test]
     fn test_classic_roundtrip() {
         let data = b"Hello, WASM!";
-        let result = encrypt_classic(data, None, None).unwrap();
-        // Test would need proper deserialization
+        let _result = encrypt_classic_js(data, None, None).unwrap();
+        // Full test would need deserialization and decryption
     }
 
     #[wasm_bindgen_test]
     fn test_pqc_roundtrip() {
-        let keypair = generate_hybrid_keypair_wasm().unwrap();
-        // Test would need proper key extraction and roundtrip
+        let _keypair = generate_hybrid_keypair_wasm().unwrap();
+        // Full test would need key extraction and encryption roundtrip
     }
 }
