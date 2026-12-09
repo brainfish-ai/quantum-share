@@ -9,17 +9,15 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
 };
-use ml_kem::{Decapsulate, Encapsulate, KeyExport, MlKem768};
+use ml_kem::{Decapsulate, KeyExport, MlKem768};
 use hybrid_array::Array;
-use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
+use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 const NONCE_SIZE: usize = 24;
 const ML_KEM_PK_SIZE: usize = 1184;
 const ML_KEM_CT_SIZE: usize = 1088;
 const ML_KEM_SEED_SIZE: usize = 64;
-
-use rand_core::OsRng;
 
 #[derive(Clone)]
 pub struct HybridPublicKey {
@@ -63,9 +61,14 @@ impl Zeroize for HybridSecretKey {
 }
 
 pub fn generate_hybrid_keypair() -> Result<(HybridPublicKey, HybridSecretKey)> {
-    let x25519_secret = StaticSecret::random_from_rng(&mut OsRng);
+    // Generate X25519 keypair from random bytes
+    let mut x25519_bytes = [0u8; 32];
+    getrandom::getrandom(&mut x25519_bytes)
+        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
+    let x25519_secret = StaticSecret::from(x25519_bytes);
     let x25519_public = X25519PublicKey::from(&x25519_secret);
 
+    // Generate ML-KEM-768 keypair from random seed
     let ml_kem_seed: [u8; ML_KEM_SEED_SIZE] = generate_random_bytes(ML_KEM_SEED_SIZE)?
         .try_into()
         .unwrap();
@@ -90,10 +93,15 @@ pub fn encrypt_pqc(
     recipient_public_key: &HybridPublicKey,
     passphrase: Option<&str>,
 ) -> Result<PqcEncrypted> {
-    let ephemeral_secret = EphemeralSecret::random_from_rng(&mut OsRng);
+    // Generate ephemeral X25519 keypair from random bytes
+    let mut ephemeral_bytes = [0u8; 32];
+    getrandom::getrandom(&mut ephemeral_bytes)
+        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
+    let ephemeral_secret = StaticSecret::from(ephemeral_bytes);
     let ephemeral_public = X25519PublicKey::from(&ephemeral_secret);
     let x25519_shared = ephemeral_secret.diffie_hellman(&recipient_public_key.x25519);
 
+    // ML-KEM-768 encapsulation using deterministic API
     let ek_bytes: &[u8; ML_KEM_PK_SIZE] = recipient_public_key
         .ml_kem
         .as_slice()
@@ -103,21 +111,29 @@ pub fn encrypt_pqc(
             got: recipient_public_key.ml_kem.len(),
         })?;
     
+    // Create EncapsulationKey by converting to Array and using new
     let ek_array: Array<u8, _> = (*ek_bytes).into();
-    // For ml-kem, just use getrandom directly to generate a random seed
-    let mut encap_seed = [0u8; 32];
-    getrandom::getrandom(&mut encap_seed).map_err(|_| Error::Encryption("RNG failed".into()))?;
-    let ek: ml_kem::EncapsulationKey<MlKem768> = ek_array.into();
-    let (ct, ss) = ek.encapsulate_with_seed(&encap_seed);
+    let ek = ml_kem::EncapsulationKey::<MlKem768>::new(&ek_array)
+        .map_err(|_| Error::InvalidKeySize {
+            expected: ML_KEM_PK_SIZE,
+            got: ek_bytes.len(),
+        })?;
+    
+    // Generate random bytes for deterministic encapsulation
+    let mut encap_rand = [0u8; 32];
+    getrandom::getrandom(&mut encap_rand)
+        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
+    let encap_rand_array: Array<u8, _> = encap_rand.into();
+    let (ct, ss) = ek.encapsulate_deterministic(&encap_rand_array);
 
     let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
 
-    let final_key = if let Some(pass) = passphrase {
+    let (final_key, salt) = if let Some(pass) = passphrase {
         let salt = generate_random_bytes(16)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
-        xor_keys(&encryption_key, &passphrase_key)
+        (xor_keys(&encryption_key, &passphrase_key), Some(bytes_to_base64(&salt)))
     } else {
-        encryption_key
+        (encryption_key, None)
     };
 
     let nonce_bytes = generate_random_bytes(NONCE_SIZE)?;
@@ -134,6 +150,7 @@ pub fn encrypt_pqc(
         ml_kem_ciphertext: bytes_to_base64(ct.as_ref()),
         ephemeral_x25519_public: bytes_to_base64(ephemeral_public.as_bytes()),
         algorithm: "hybrid-x25519-mlkem768".to_string(),
+        salt,
     })
 }
 
@@ -167,8 +184,9 @@ pub fn decrypt_pqc(
     let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
 
     let final_key = if let Some(pass) = passphrase {
-        let salt = generate_random_bytes(16)?;
-        let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
+        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption("Missing salt for passphrase-protected data".into()))?;
+        let salt_bytes = base64_to_bytes(salt)?;
+        let passphrase_key = derive_key_from_passphrase(pass, &salt_bytes)?;
         xor_keys(&encryption_key, &passphrase_key)
     } else {
         encryption_key

@@ -32,12 +32,12 @@ pub fn encrypt_classic(
     };
 
     // Apply passphrase if provided
-    let final_key = if let Some(pass) = passphrase {
+    let (final_key, salt) = if let Some(pass) = passphrase {
         let salt = generate_random_bytes(16)?;
         let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
-        xor_keys(&encryption_key, &passphrase_key)
+        (xor_keys(&encryption_key, &passphrase_key), Some(bytes_to_base64(&salt)))
     } else {
-        encryption_key
+        (encryption_key, None)
     };
 
     // Generate nonce
@@ -56,6 +56,7 @@ pub fn encrypt_classic(
             ciphertext: bytes_to_base64(&ciphertext),
             nonce: bytes_to_base64(&nonce_bytes),
             algorithm: "xchacha20-poly1305".to_string(),
+            salt,
         },
         encryption_key,
     ))
@@ -69,8 +70,9 @@ pub fn decrypt_classic(
 ) -> Result<Zeroizing<Vec<u8>>> {
     // Apply passphrase if provided
     let final_key = if let Some(pass) = passphrase {
-        let salt = generate_random_bytes(16)?;
-        let passphrase_key = derive_key_from_passphrase(pass, &salt)?;
+        let salt = encrypted.salt.as_ref().ok_or(Error::Decryption("Missing salt for passphrase-protected data".into()))?;
+        let salt_bytes = base64_to_bytes(salt)?;
+        let passphrase_key = derive_key_from_passphrase(pass, &salt_bytes)?;
         xor_keys(key, &passphrase_key)
     } else {
         *key
