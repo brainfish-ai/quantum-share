@@ -136,7 +136,7 @@ test.describe('site files @desktop-only', () => {
     expect([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual([`${SITE}/`, `${SITE}/how-it-works`]);
     const llms = await (await request.get('/llms.txt')).text();
     expect(llms).toMatch(/^# Quantum Share by Brainfish\n\n> /);
-    for (const term of ['XChaCha20-Poly1305', 'X25519 + ML-KEM-768', 'Argon2id', 'HKDF-SHA3-256', 'https://github.com/brainfish-ai/quantum-share']) {
+    for (const term of ['XChaCha20-Poly1305', 'X-Wing', 'X25519 + ML-KEM-768', 'Argon2id', 'HKDF-SHA3-256', 'https://github.com/brainfish-ai/quantum-share']) {
       expect(llms).toContain(term);
     }
   });

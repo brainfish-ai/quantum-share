@@ -11,15 +11,17 @@
 
 ## Cryptography
 
-- Secrets: XChaCha20-Poly1305 with a random 256-bit key made in the browser.
-- Requests: hybrid key exchange, X25519 + ML-KEM-768 (NIST FIPS 203). The two shared secrets are combined with HKDF-SHA3-256, so the reply stays private as long as either one holds.
+- Secrets: XChaCha20-Poly1305 with a random 256-bit key made in the browser. The encryption key and the retrieval token are separate keys derived from it with HKDF-SHA3-256.
+- Requests: X-Wing hybrid key exchange, X25519 + ML-KEM-768 (NIST FIPS 203), so the reply stays private as long as either one holds. Request links carry a 160-bit fingerprint of the public key, which the sender checks.
 - Passphrases (optional): a second key derived with Argon2id (64 MiB of memory, 3 passes).
+- The ciphertext is bound to its id, expiry and flags, so the server can't change them without decryption failing.
 - The crypto is one Rust library, compiled to WebAssembly for the browser and used directly by the CLI.
 
 ## Zero-knowledge model
 
 - The key is in the link after the `#`. Browsers don't send that part to servers, so the server never sees the key, the passphrase, the file name or the content.
-- The server stores ciphertext, the expiry, and whether a secret opens once, needs a passphrase or is a file.
+- The server stores ciphertext, the expiry, whether a secret opens once, needs a passphrase or is a file, and hashes of tokens derived from the link. An id alone can't open anything.
+- The page removes the key from the address bar and history once it has read it.
 - A secret set to open once is deleted when it's fetched. A recipient sees a confirmation screen first, so link previews can't use it up.
 - It can't help if a sender's or recipient's device is compromised, or if the full link is forwarded.
 
