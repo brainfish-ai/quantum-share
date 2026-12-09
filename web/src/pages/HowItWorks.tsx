@@ -49,6 +49,28 @@ qshare request                               # prints a request link, saves qsha
 qshare reply "${server}/r/…#…" "the secret"
 qshare collect                               # decrypts the reply; the server then deletes it`;
 
+const mcpAdd = (server: string) =>
+  server === CLI_DEFAULT_SERVER
+    ? `# Claude Code: adds the server for every project
+claude mcp add --transport stdio --scope user \\
+  quantum-share -- qshare mcp`
+    : `# Claude Code: adds the server for every project, pointed at this server
+claude mcp add --env QSHARE_SERVER=${server} \\
+  --transport stdio --scope user quantum-share -- qshare mcp`;
+
+const mcpConfig = (server: string) => {
+  const env =
+    server === CLI_DEFAULT_SERVER ? '' : `,\n      "env": { "QSHARE_SERVER": ${JSON.stringify(server)} }`;
+  return `{
+  "mcpServers": {
+    "quantum-share": {
+      "command": "qshare",
+      "args": ["mcp"]${env}
+    }
+  }
+}`;
+};
+
 /** This server's `PUBLIC_URL`, or the page's origin until the config arrives or if it isn't set. */
 function useServerUrl() {
   const [url, setUrl] = useState(() => (typeof window === 'undefined' ? CLI_DEFAULT_SERVER : window.location.origin));
@@ -189,6 +211,33 @@ export default function HowItWorksPage() {
           <CodeBlock title="bash — build from source" label="the build command" code={BUILD} />
           <p>Then point it at this server and share:</p>
           <CodeBlock title="bash — usage" label="the usage examples" code={usage(serverUrl)} />
+        </Section>
+
+        <Section title="AI agents (MCP)">
+          <p>
+            <code className="font-mono">qshare mcp</code> is an MCP server, so agents in Claude, Cursor or VS Code can
+            share and open secrets, and ask for them. Your agent's app starts it on your machine, where it encrypts
+            and decrypts with the same code as the CLI, so this server still only sees ciphertext. There's no hosted
+            MCP server, because it would have to see your secrets. What an agent shares or opens does pass through
+            the model, so use the web app for anything the model shouldn't see.
+          </p>
+          <CodeBlock title="bash — add to Claude Code" label="the Claude Code command" code={mcpAdd(serverUrl)} />
+          <p>
+            For Cursor, put this in <code className="font-mono">.cursor/mcp.json</code>; Claude Desktop takes the same
+            entry in <code className="font-mono">claude_desktop_config.json</code>, and VS Code in{' '}
+            <code className="font-mono">.mcp.json</code> with <code className="font-mono">"type": "stdio"</code>{' '}
+            added. The{' '}
+            <a href={`${REPO}/blob/main/docs/mcp.md`} className="link" rel="noopener">
+              MCP guide
+            </a>{' '}
+            lists the tools and what the model sees.
+          </p>
+          <CodeBlock
+            title="json — .cursor/mcp.json"
+            label="the MCP config"
+            language="json"
+            code={mcpConfig(serverUrl)}
+          />
         </Section>
 
         <p className="border-t border-line pt-6 text-sm text-ink-subtle">

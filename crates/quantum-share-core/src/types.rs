@@ -6,6 +6,10 @@ pub const FORMAT_V1: u8 = 1;
 /// The current format: associated data, HKDF-combined keys and X-Wing for requests.
 pub const FORMAT_V2: u8 = 2;
 
+/// Largest plaintext a client should encrypt, text or file. The server's 15 MiB body limit fits
+/// it after encryption and base64; the web app's `MAX_FILE_BYTES` is the same number.
+pub const MAX_PLAINTEXT_BYTES: usize = 10 * 1024 * 1024;
+
 fn format_v1() -> u8 {
     FORMAT_V1
 }

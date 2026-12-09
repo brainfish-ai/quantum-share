@@ -51,6 +51,10 @@ can't protect against, are in [docs/threat-model.md](docs/threat-model.md).
   passphrases without echo (`-P`), and reads `QSHARE_PASSPHRASE` and `QSHARE_KEY`. Values passed as
   arguments still work, with a warning, because argv is visible to other local users and saved in shell
   history.
+- **The MCP server runs on the agent's machine.** `qshare mcp` encrypts and decrypts locally with the
+  same code as the CLI, never logs tool arguments or results, and keeps request keys in `0600` files.
+  There's no hosted MCP endpoint, because it would receive plaintext and keys. A model using it sees
+  the secrets it shares and opens. See [docs/mcp.md](docs/mcp.md).
 
 - **Email never needs the key.** "Email the link" sends the link without its key by default, and the page
   tells the sender to share the key another way. Putting the key in the email is a separate choice behind a

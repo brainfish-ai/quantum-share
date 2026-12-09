@@ -8,7 +8,7 @@ test.describe('command line code blocks', () => {
 
   test('render as highlighted terminal blocks with prompts that are not part of the text', async ({ page }) => {
     const blocks = page.getByRole('figure');
-    await expect(blocks).toHaveCount(3);
+    await expect(blocks).toHaveCount(5);
     await expect(page.getByRole('figure', { name: 'bash — install from GitHub Releases' })).toBeVisible();
     await expect(page.getByRole('figure', { name: 'bash — build from source' })).toBeVisible();
     const usage = page.getByRole('figure', { name: 'bash — usage' });
@@ -53,6 +53,25 @@ test.describe('command line code blocks', () => {
     const script = await page.evaluate(() => navigator.clipboard.readText());
     expect(script).toContain('SHA256SUMS | sha256sum --check \\\n  && tar -xzf');
     expect(script).toContain('https://github.com/brainfish-ai/quantum-share/releases/download/v$VERSION');
+  });
+
+  test('the MCP config is JSON with no prompts, and copies as valid JSON for this server', async ({ page }) => {
+    const origin = new URL(page.url()).origin;
+    const claude = page.getByRole('figure', { name: 'bash — add to Claude Code' });
+    await expect(claude.locator('pre [aria-hidden]')).toHaveCount(1);
+    await expect(claude.locator('pre')).toContainText(
+      `claude mcp add --env QSHARE_SERVER=${origin} \\\n  --transport stdio --scope user quantum-share -- qshare mcp`,
+    );
+
+    const config = page.getByRole('figure', { name: 'json — .cursor/mcp.json' });
+    await expect(config.locator('pre [aria-hidden]')).toHaveCount(0);
+    await expect(config.locator('.sh-variable', { hasText: '"mcpServers"' })).toBeVisible();
+    await expect(config.locator('.sh-string', { hasText: '"qshare"' })).toBeVisible();
+    await config.getByRole('button', { name: 'Copy the MCP config' }).click();
+    const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(copied).toEqual({
+      mcpServers: { 'quantum-share': { command: 'qshare', args: ['mcp'], env: { QSHARE_SERVER: origin } } },
+    });
   });
 
   test('the code scrolls from the keyboard', async ({ page }) => {
