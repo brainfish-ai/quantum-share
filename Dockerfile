@@ -1,5 +1,6 @@
 # Multi-stage build for Quantum Share API server
-FROM rust:1.84-alpine AS builder
+# Using 1.100 for edition2024 support (required by dependencies like idna_adapter 1.2.2)
+FROM rust:1.100-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache musl-dev
