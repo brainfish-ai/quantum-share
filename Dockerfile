@@ -28,7 +28,9 @@ COPY crates/ crates/
 RUN touch crates/*/src/*.rs && cargo build --release -p quantum-share-api
 
 # ---- Web ------------------------------------------------------------------
-FROM rust:slim AS wasm-builder
+# The web build output doesn't depend on the CPU, so these stages run on the build machine's
+# platform and a multi-arch build only needs the final nginx stage per platform.
+FROM --platform=$BUILDPLATFORM rust:slim AS wasm-builder
 ARG WASM_PACK_VERSION=0.15.1
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* && \
     curl -sSfL "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/wasm-pack-v${WASM_PACK_VERSION}-$(uname -m)-unknown-linux-musl.tar.gz" \
@@ -40,7 +42,7 @@ COPY crates/ crates/
 RUN wasm-pack build crates/quantum-share-wasm --release --target web \
       --out-dir /wasm --out-name quantum_share_wasm --no-pack
 
-FROM node:24-slim AS web-builder
+FROM --platform=$BUILDPLATFORM node:24-slim AS web-builder
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
