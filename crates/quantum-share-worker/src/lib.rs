@@ -9,7 +9,7 @@ mod objects;
 
 pub use objects::{RequestObject, SecretObject};
 
-use axum::http::{header, HeaderName, HeaderValue, Response};
+use axum::http::{header, HeaderName, HeaderValue, Response, StatusCode};
 use backend::{EnvSettings, WorkerBackend};
 use quantum_share_server::{router, Config};
 use tower_service::Service;
@@ -36,6 +36,7 @@ fn content_security_policy(turnstile: bool) -> String {
 }
 
 fn secure<B>(mut res: Response<B>, config: &Config, path: &str) -> Response<B> {
+    let status = res.status();
     let h = res.headers_mut();
     let mut set = |name: HeaderName, value: &str| {
         if let Ok(v) = HeaderValue::from_str(value) {
@@ -51,15 +52,30 @@ fn secure<B>(mut res: Response<B>, config: &Config, path: &str) -> Response<B> {
     set(header::X_FRAME_OPTIONS, "DENY");
     set(
         HeaderName::from_static("permissions-policy"),
-        "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+        "camera=(), microphone=(), geolocation=()",
     );
     set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
-    if path.starts_with("/assets/") {
-        set(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
-    } else if !path.starts_with("/api/") && path != "/health" {
-        set(header::CACHE_CONTROL, "no-cache");
+    if !is_api(path) {
+        // Hashed build files never change; everything else must be revalidated.
+        let cache = if is_hashed_asset(path) && status.is_success() {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        set(header::CACHE_CONTROL, cache);
     }
     res
+}
+
+fn is_hashed_asset(path: &str) -> bool {
+    path.starts_with("/assets/")
+}
+
+fn is_html<B>(res: &Response<B>) -> bool {
+    res.headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"))
 }
 
 fn is_api(path: &str) -> bool {
@@ -85,6 +101,15 @@ async fn fetch(
     }
 
     let res = env.assets("ASSETS")?.fetch_request(req).await?;
+    // A missing build file would otherwise get the app's index.html from the SPA fallback.
+    if is_hashed_asset(&path) && is_html(&res) {
+        let res = Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(axum::body::Body::from("not found"))
+            .map_err(|e| worker::Error::RustError(e.to_string()))?;
+        return Ok(secure(res, &config, &path));
+    }
     let (parts, body) = res.into_parts();
     let res = Response::from_parts(parts, axum::body::Body::new(body));
     Ok(secure(res, &config, &path))
