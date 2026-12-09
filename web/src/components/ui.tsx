@@ -23,6 +23,29 @@ export function Heading({ children, focus = false }: { children: ReactNode; focu
   );
 }
 
+/** Title, intro and the page's scene. The scene sits above the title on small screens, beside it on wider ones. */
+export function PageHead({
+  title,
+  focus,
+  scene,
+  children,
+}: {
+  title: ReactNode;
+  focus?: boolean;
+  scene?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row-reverse sm:items-start sm:justify-between sm:gap-6">
+      {scene && <div className="-mt-1 w-20 shrink-0 sm:-mt-3 sm:-mr-2 sm:w-32">{scene}</div>}
+      <div className="min-w-0">
+        <Heading focus={focus}>{title}</Heading>
+        {children && <p className="mt-2 text-ink-subtle">{children}</p>}
+      </div>
+    </div>
+  );
+}
+
 const alertStyles = {
   danger: { box: 'border-danger-line bg-danger-bg text-danger-ink', Icon: OctagonAlert },
   warning: { box: 'border-warning-line bg-warning-bg text-warning-ink', Icon: AlertTriangle },

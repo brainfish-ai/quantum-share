@@ -48,6 +48,7 @@ test.describe('email @desktop-only', () => {
     await expect(form.getByText(`Sent to ${to}`)).toBeVisible();
     await expect(form.getByText('Now send them the key.')).toBeVisible();
     await expect(form.getByTestId('email-key')).toHaveText(key);
+    await expect(page.getByTestId('scene')).toHaveAttribute('data-state', 'emailed');
 
     const [mail] = await inbox(to);
     expect(mail.from).toBe('Quantum Share <noreply@share.brainfish.ai>');

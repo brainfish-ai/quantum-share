@@ -1,0 +1,15 @@
+# API server image for releases. It packages the static musl binaries that the release
+# workflow builds and attests, so the image runs the same binary as the release archives.
+# For a local build from source, use the Dockerfile instead.
+#
+# Expects release-bin/linux/{amd64,arm64}/quantum-share-api in the build context.
+
+FROM alpine:3.25
+ARG TARGETPLATFORM
+RUN apk add --no-cache ca-certificates && \
+    addgroup -g 1000 quantum && \
+    adduser -D -u 1000 -G quantum quantum
+COPY --chmod=0755 release-bin/${TARGETPLATFORM}/quantum-share-api /usr/local/bin/quantum-share-api
+USER quantum
+EXPOSE 3000
+CMD ["quantum-share-api"]

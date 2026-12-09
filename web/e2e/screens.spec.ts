@@ -9,6 +9,15 @@ test.skip(!dir, 'set SCREENSHOTS_DIR to capture screenshots');
 function shooter(page: Page, project: string) {
   return async (name: string) => {
     await page.evaluate(() => document.fonts.ready);
+    // Let the scene finish so the shot shows its final frame. Spinners loop forever, so skip those.
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => undefined)),
+      ),
+    );
     await page.screenshot({ path: path.join(dir!, `${project}-${name}.png`), fullPage: true });
   };
 }

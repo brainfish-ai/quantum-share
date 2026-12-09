@@ -70,6 +70,8 @@ pub struct Config {
     /// Header that carries the client address, set by a trusted proxy.
     pub client_ip_header: Option<HeaderName>,
     pub service: &'static str,
+    /// Settings that turn a feature off because something it needs is missing.
+    pub warnings: Vec<&'static str>,
 }
 
 /// Lookup for deployment settings, so both targets read the same names.
@@ -88,6 +90,13 @@ impl Config {
                 .filter(|v| !v.is_empty())
         };
         let public_url = get("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string());
+        let mut warnings = Vec::new();
+        if get("RESEND_API_KEY").is_some() && public_url.is_none() {
+            warnings.push("RESEND_API_KEY is set but PUBLIC_URL is empty, so email is off");
+        }
+        if get("TURNSTILE_SECRET_KEY").is_some() != get("TURNSTILE_SITE_KEY").is_some() {
+            warnings.push("only one of TURNSTILE_SECRET_KEY and TURNSTILE_SITE_KEY is set, so Turnstile is off");
+        }
         let email = match (get("RESEND_API_KEY"), &public_url) {
             (Some(api_key), Some(_)) => Some(EmailConfig {
                 api_key,
@@ -113,6 +122,7 @@ impl Config {
             turnstile,
             client_ip_header,
             service,
+            warnings,
         }
     }
 }
@@ -155,13 +165,18 @@ pub fn router<B: Backend>(backend: B, config: Config) -> Router {
         .route("/api/requests/{id}/reply", post(reply_to_request::<B>))
         .route("/api/requests/{id}/collect", post(collect_reply::<B>))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(axum::middleware::map_response(no_store))
+        .layer(axum::middleware::map_response(private))
         .with_state(state)
 }
 
-async fn no_store(mut res: Response) -> Response {
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+/// API responses are never cached and never indexed.
+async fn private(mut res: Response) -> Response {
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex, nofollow"),
+    );
     res
 }
 

@@ -13,7 +13,7 @@ use axum::http::{header, HeaderName, HeaderValue, Response, StatusCode};
 use backend::{EnvSettings, WorkerBackend};
 use quantum_share_server::{router, Config};
 use tower_service::Service;
-use worker::{event, Context, Env, HttpRequest};
+use worker::{console_warn, event, Context, Env, HttpRequest};
 
 const TURNSTILE_ORIGIN: &str = "https://challenges.cloudflare.com";
 
@@ -55,6 +55,9 @@ fn secure<B>(mut res: Response<B>, config: &Config, path: &str) -> Response<B> {
         "camera=(), microphone=(), geolocation=()",
     );
     set(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000");
+    if is_private(path) {
+        set(HeaderName::from_static("x-robots-tag"), "noindex, nofollow");
+    }
     if !is_api(path) {
         // Hashed build files never change; everything else must be revalidated.
         let cache = if is_hashed_asset(path) && status.is_success() {
@@ -82,6 +85,15 @@ fn is_api(path: &str) -> bool {
     path == "/health" || path == "/api" || path.starts_with("/api/")
 }
 
+/// Pages that show a secret, a request or a reply, plus the API. Search engines must not index
+/// them. Keep in step with nginx.conf, web/vite.config.ts and web/public/robots.txt.
+fn is_private(path: &str) -> bool {
+    is_api(path)
+        || ["/s/", "/r/", "/requests/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
 #[event(fetch)]
 async fn fetch(
     req: HttpRequest,
@@ -93,6 +105,12 @@ async fn fetch(
     config
         .client_ip_header
         .get_or_insert(HeaderName::from_static("cf-connecting-ip"));
+
+    if path == "/api/config" {
+        for warning in &config.warnings {
+            console_warn!("{warning}");
+        }
+    }
 
     if is_api(&path) {
         let mut app = router(WorkerBackend::new(env), config.clone());
@@ -118,6 +136,30 @@ async fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_pages_and_the_api_are_private() {
+        for path in [
+            "/s/abc",
+            "/r/abc",
+            "/requests/abc",
+            "/api/config",
+            "/health",
+        ] {
+            assert!(is_private(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/upload",
+            "/request",
+            "/how-it-works",
+            "/robots.txt",
+            "/assets/x.js",
+            "/sample",
+        ] {
+            assert!(!is_private(path), "{path}");
+        }
+    }
 
     #[test]
     fn csp_matches_nginx_without_turnstile() {

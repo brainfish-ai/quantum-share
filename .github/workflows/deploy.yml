@@ -1,12 +1,30 @@
 name: Deploy
 
-# Staging on every push to main; production on a v* tag or by hand.
-# Setup, secrets and DNS: docs/deploy-cloudflare.md.
+# Staging on every push to main. Production through the release workflow (or by hand), behind
+# the `production` environment's required reviewers. Setup, secrets and DNS:
+# docs/deploy-cloudflare.md. Releases: docs/releasing.md.
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      ref:
+        description: Git ref to deploy
+        type: string
+        default: ''
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+      CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      RESEND_API_KEY:
+        required: false
+      TURNSTILE_SECRET_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       environment:
@@ -14,51 +32,61 @@ on:
         type: choice
         options: [staging, production]
         default: staging
+      ref:
+        description: Git ref to deploy, such as a release tag. Empty for the selected branch.
+        type: string
+        default: ''
 
-permissions:
-  contents: read
+permissions: {}
+
+env:
+  STAGING_URL: https://quantum-share-staging.brainfish-pty-ltd.workers.dev
+  PRODUCTION_URL: https://share.brainfish.ai
 
 jobs:
   deploy:
-    name: Deploy to ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+    name: Deploy to ${{ inputs.environment || 'staging' }}
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+    permissions:
+      contents: read
+    environment:
+      name: ${{ inputs.environment || 'staging' }}
+      url: ${{ (inputs.environment || 'staging') == 'production' && 'https://share.brainfish.ai' || 'https://quantum-share-staging.brainfish-pty-ltd.workers.dev' }}
     concurrency:
-      group: deploy-${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+      group: deploy-${{ inputs.environment || 'staging' }}
       cancel-in-progress: false
     env:
-      TARGET: ${{ github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/v') && 'production') || 'staging' }}
+      TARGET: ${{ inputs.environment || 'staging' }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Check settings
         env:
-          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
-          STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
+          HAS_RESEND: ${{ secrets.RESEND_API_KEY != '' }}
         run: |
           missing=0
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
-            [ -n "${!name}" ] || { echo "::error::Repository secret $name isn't set"; missing=1; }
+            [ -n "${!name}" ] || { echo "::error::Secret $name isn't set"; missing=1; }
           done
-          if [ "$TARGET" = production ]; then
-            echo "$SAAS_ZONE" | grep -Eq '^[a-z0-9.-]+\.[a-z]{2,}$' \
-              || { echo "::error::Repository variable CLOUDFLARE_SAAS_ZONE must be the SaaS zone name, such as example.com"; missing=1; }
-          elif [ -z "$STAGING_PUBLIC_URL" ]; then
-            echo "::warning::STAGING_PUBLIC_URL isn't set, so staging has email turned off"
-          fi
+          [ "$HAS_RESEND" = true ] || echo "::warning::RESEND_API_KEY isn't set, so $TARGET has email turned off"
+          echo "Deploying $(git rev-parse --short HEAD) ($(git describe --tags --always)) to $TARGET"
           exit $missing
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: wasm-pack,worker-build
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -74,14 +102,10 @@ jobs:
         working-directory: crates/quantum-share-worker
         run: npm ci
 
-      - name: Point the production route at the SaaS zone
-        if: env.TARGET == 'production'
+      # Production must go out on share.brainfish.ai/* on the brainfi.sh SaaS zone, never workers.dev.
+      - name: Check the routes and public URL
         working-directory: crates/quantum-share-worker
-        env:
-          SAAS_ZONE: ${{ vars.CLOUDFLARE_SAAS_ZONE }}
-        run: |
-          sed -i "s/__CLOUDFLARE_SAAS_ZONE__/$SAAS_ZONE/" wrangler.jsonc
-          grep -n '"zone_name"' wrangler.jsonc
+        run: node check-config.mjs "$TARGET"
 
       - name: Deploy
         working-directory: crates/quantum-share-worker
@@ -93,14 +117,20 @@ jobs:
         run: |
           set -euo pipefail
           args=(--env "$TARGET")
-          [ "$TARGET" = staging ] && [ -n "$STAGING_PUBLIC_URL" ] && args+=(--var "PUBLIC_URL:$STAGING_PUBLIC_URL")
-          [ -n "$TURNSTILE_SITE_KEY" ] && args+=(--var "TURNSTILE_SITE_KEY:$TURNSTILE_SITE_KEY")
+          # PUBLIC_URL is in wrangler.jsonc; the variable only overrides it for staging.
+          if [ "$TARGET" = staging ] && [ -n "$STAGING_PUBLIC_URL" ]; then
+            args+=(--var "PUBLIC_URL:$STAGING_PUBLIC_URL")
+          fi
+          if [ -n "$TURNSTILE_SITE_KEY" ]; then
+            args+=(--var "TURNSTILE_SITE_KEY:$TURNSTILE_SITE_KEY")
+          fi
 
-          # Secrets go up with the deploy. Unset ones are left out, so those features stay off.
+          # Secrets go up with the deploy, from a file that only this step can read and that
+          # is deleted when it ends. Unset secrets are left out, so those features stay off.
           secrets="$RUNNER_TEMP/secrets.json"
           trap 'rm -f "$secrets"' EXIT
-          jq -n --arg resend "$RESEND_API_KEY" --arg turnstile "$TURNSTILE_SECRET_KEY" \
-            '{RESEND_API_KEY: $resend, TURNSTILE_SECRET_KEY: $turnstile} | with_entries(select(.value != ""))' > "$secrets"
+          (umask 077 && jq -n --arg resend "$RESEND_API_KEY" --arg turnstile "$TURNSTILE_SECRET_KEY" \
+            '{RESEND_API_KEY: $resend, TURNSTILE_SECRET_KEY: $turnstile} | with_entries(select(.value != ""))' > "$secrets")
           echo "Uploading secrets: $(jq -r 'keys | join(", ")' "$secrets")"
           args+=(--secrets-file "$secrets")
 
@@ -109,11 +139,24 @@ jobs:
       - name: Check the deployment
         env:
           STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
+          HAS_RESEND: ${{ secrets.RESEND_API_KEY != '' }}
         run: |
-          url=$([ "$TARGET" = production ] && echo https://share.brainfish.ai || echo "$STAGING_PUBLIC_URL")
-          [ -n "$url" ] || { echo "No public URL to check"; exit 0; }
-          for i in $(seq 1 20); do
-            curl -sf "$url/health" && { echo; curl -sf "$url/api/config"; echo; exit 0; }
+          set -euo pipefail
+          if [ "$TARGET" = production ]; then url="$PRODUCTION_URL"; else url="${STAGING_PUBLIC_URL:-$STAGING_URL}"; fi
+          for _ in $(seq 1 20); do
+            if curl -sf "$url/health" >/dev/null; then
+              config=$(curl -sf "$url/api/config")
+              echo "$url/api/config: $config"
+              if [ "$HAS_RESEND" = true ] && [ "$(echo "$config" | jq -r .email)" != true ]; then
+                echo "::error::RESEND_API_KEY is set but $url has email turned off. Check PUBLIC_URL for $TARGET in wrangler.jsonc and the Worker logs."
+                exit 1
+              fi
+              grep -qi "x-robots-tag: noindex, nofollow" <<<"$(curl -sfI "$url/s/check")" \
+                || { echo "::error::$url/s/* is missing X-Robots-Tag: noindex, nofollow"; exit 1; }
+              grep -q "Disallow: /s/" <<<"$(curl -sf "$url/robots.txt")" \
+                || { echo "::error::$url/robots.txt doesn't disallow /s/"; exit 1; }
+              exit 0
+            fi
             sleep 5
           done
           echo "::error::$url/health didn't answer. For production, check the custom hostname and DNS in docs/deploy-cloudflare.md."

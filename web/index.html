@@ -4,16 +4,39 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="robots" content="noindex" />
-    <meta name="theme-color" content="#fafafa" />
+    <!-- The app updates the title, description, canonical and robots for each page (lib/head.ts).
+         These defaults describe the home page. Nothing in the head may name a secret. -->
+    <title>Quantum Share by Brainfish · Quantum-safe links that open once</title>
     <meta
       name="description"
-      content="Quantum Share by Brainfish. Send a password or file as a link that opens once. Encrypted in your browser; the server only stores ciphertext."
+      content="Send a password or file as a link that opens once. Encrypted in your browser with quantum-safe cryptography; the server only stores ciphertext."
     />
+    <link rel="canonical" href="https://share.brainfish.ai/" />
+    <meta name="theme-color" content="#fcfff7" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Quantum Share by Brainfish" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://share.brainfish.ai/" />
+    <meta property="og:title" content="Quantum Share by Brainfish" />
+    <meta property="og:description" content="Send a secret that opens once. Quantum-safe encryption, in your browser." />
+    <!-- Rendered by `npm run brand`. Link previews need an absolute URL. -->
+    <meta property="og:image" content="https://share.brainfish.ai/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Quantum Share by Brainfish: a sealed lattice vault sending a link." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@brainfishai" />
+    <meta name="twitter:title" content="Quantum Share by Brainfish" />
+    <meta name="twitter:description" content="Send a secret that opens once. Quantum-safe encryption, in your browser." />
+    <meta name="twitter:image" content="https://share.brainfish.ai/og-image.png" />
+    <meta name="twitter:image:alt" content="Quantum Share by Brainfish: a sealed lattice vault sending a link." />
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <title>Quantum Share by Brainfish</title>
+    <link rel="manifest" href="/site.webmanifest" />
   </head>
   <body>
     <div id="root"></div>

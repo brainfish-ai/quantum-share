@@ -1,0 +1,31 @@
+# Quantum Share by Brainfish
+
+> Send a password, API key or file as a link that opens once. It's encrypted in the browser before upload, so the server only ever stores ciphertext it can't read. Made by Brainfish.
+
+## What it does
+
+- Send: paste text or pick a file (up to 10 MB), get a link. The link opens once by default, and every secret is deleted after 1 hour, 1 day or 1 week.
+- Request: make a link that asks someone to send you a secret. Their browser encrypts the reply for your browser only.
+- Email: the link can be emailed without its key, so the email alone can't open the secret.
+- CLI: `qshare` does the same from a terminal and works with links made in the browser.
+
+## Cryptography
+
+- Secrets: XChaCha20-Poly1305 with a random 256-bit key made in the browser.
+- Requests: hybrid key exchange, X25519 + ML-KEM-768 (NIST FIPS 203). The two shared secrets are combined with HKDF-SHA3-256, so the reply stays private as long as either one holds.
+- Passphrases (optional): a second key derived with Argon2id (64 MiB of memory, 3 passes).
+- The crypto is one Rust library, compiled to WebAssembly for the browser and used directly by the CLI.
+
+## Zero-knowledge model
+
+- The key is in the link after the `#`. Browsers don't send that part to servers, so the server never sees the key, the passphrase, the file name or the content.
+- The server stores ciphertext, the expiry, and whether a secret opens once, needs a passphrase or is a file.
+- A secret set to open once is deleted when it's fetched. A recipient sees a confirmation screen first, so link previews can't use it up.
+- It can't help if a sender's or recipient's device is compromised, or if the full link is forwarded.
+
+## Links
+
+- [Send a secret](https://share.brainfish.ai/)
+- [How it works](https://share.brainfish.ai/how-it-works): what happens to a secret and what the server can see
+- [Source code](https://github.com/brainfish-ai/quantum-share): web app, Rust server, Cloudflare Worker and CLI
+- [Brainfish](https://www.brainfishai.com)

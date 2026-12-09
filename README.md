@@ -54,6 +54,12 @@ key, passphrase, file name or plaintext. See [SECURITY.md](SECURITY.md) for the 
 share.brainfish.ai runs as a Rust Cloudflare Worker with Durable Objects and R2. The resources, secrets and
 DNS records are in [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md).
 
+### Docker images
+
+Each release publishes multi-arch images (amd64 and arm64): `ghcr.io/brainfish-ai/quantum-share` (the API
+server) and `ghcr.io/brainfish-ai/quantum-share-web` (nginx with the web app). Tags are `X.Y.Z`, `X.Y`, `X` and
+`latest`. They take the same environment variables as the table below.
+
 ### Docker Compose
 
 ```bash
@@ -98,6 +104,9 @@ Content Security Policy the app is tested under.
 | `QSHARE_SERVER` | CLI | `http://localhost:3000` |
 
 ## CLI
+
+Download `qshare` for Linux, macOS or Windows from the
+[latest release](https://github.com/brainfish-ai/quantum-share/releases/latest), or build it:
 
 ```bash
 cargo install --path crates/quantum-share-cli
@@ -171,6 +180,13 @@ the production Content Security Policy, and checks that links and key files work
 browser. With `MOCK_RESEND_URL` set (see `web/e2e/mock-resend.mjs`), it also checks what each email contains.
 CI runs it on every push against both the self-hosted server and the Worker under `wrangler dev`; see
 [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md#local-development).
+
+### Releases
+
+Merging the release pull request that Release Please keeps open on `main` releases the next version. It tags
+`vX.Y.Z` and publishes `qshare` archives with `SHA256SUMS` and the Docker images, with build provenance. It
+then deploys share.brainfish.ai once a reviewer approves. Commit messages decide the version. See
+[docs/releasing.md](docs/releasing.md).
 
 ### Pinned versions
 

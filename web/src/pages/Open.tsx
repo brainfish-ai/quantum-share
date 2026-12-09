@@ -5,7 +5,8 @@ import { api, ApiError, type SecretStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, downloadFile, formatBytes, unpackFile, type FilePayload } from '../lib/envelope';
 import { formatTime } from '../lib/format';
-import { Alert, Card, Facts, Heading, PasswordInput, Spinner, useCopy } from '../components/ui';
+import { IsoScene, type SceneState } from '../components/IsoScene';
+import { Alert, Card, Facts, PageHead, PasswordInput, Spinner, useCopy } from '../components/ui';
 
 type LoaderData = { id: string; status: SecretStatus } | { id: string; gone: true };
 
@@ -24,7 +25,14 @@ export type Opened = { kind: 'text'; text: string } | { kind: 'file'; file: File
 export default function OpenPage() {
   const data = useLoaderData() as LoaderData;
   const [opened, setOpened] = useState<{ value: Opened; status: SecretStatus } | null>(null);
-  if (opened) return <Revealed opened={opened.value} notice={openedNotice(opened.value, opened.status)} />;
+  if (opened)
+    return (
+      <Revealed
+        opened={opened.value}
+        notice={openedNotice(opened.value, opened.status)}
+        scene={opened.status.one_time ? 'burning' : 'revealed'}
+      />
+    );
   if ('gone' in data) return <Gone />;
   if (data.status.mode !== 'classic') return <Gone />;
   return <Reveal key={data.id} id={data.id} status={data.status} onOpened={(value) => setOpened({ value, status: data.status })} />;
@@ -88,12 +96,14 @@ function Reveal({ id, status, onOpened }: { id: string; status: SecretStatus; on
 
   return (
     <Card>
-      <Heading>{status.is_file ? 'Someone sent you a file' : 'Someone sent you a secret'}</Heading>
-      <p className="mt-2 text-ink-subtle">
+      <PageHead
+        title={status.is_file ? 'Someone sent you a file' : 'Someone sent you a secret'}
+        scene={<IsoScene state={busy ? 'unlocking' : 'locked'} item={status.is_file ? 'file' : 'text'} />}
+      >
         {status.one_time
           ? "You can open it once. It's deleted from the server as soon as you do, so have somewhere ready to save it."
           : 'It stays available until it expires. Your browser decrypts it; the server never sees the content.'}
-      </p>
+      </PageHead>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         <Facts items={facts} />
         {!linkKey && (
@@ -154,7 +164,17 @@ export function openedNotice(opened: Opened, status: { one_time: boolean; expire
   );
 }
 
-export function Revealed({ opened, notice, title }: { opened: Opened; notice: ReactNode; title?: string }) {
+export function Revealed({
+  opened,
+  notice,
+  title,
+  scene = 'revealed',
+}: {
+  opened: Opened;
+  notice: ReactNode;
+  title?: string;
+  scene?: SceneState;
+}) {
   const { copy, copied } = useCopy();
   const downloaded = useRef(false);
   useEffect(() => {
@@ -166,7 +186,11 @@ export function Revealed({ opened, notice, title }: { opened: Opened; notice: Re
 
   return (
     <Card>
-      <Heading focus>{title ?? (opened.kind === 'file' ? 'Your file is decrypted' : 'Your secret')}</Heading>
+      <PageHead
+        focus
+        title={title ?? (opened.kind === 'file' ? 'Your file is decrypted' : 'Your secret')}
+        scene={<IsoScene state={scene} item={opened.kind} />}
+      />
       <div className="mt-6 space-y-6">
         {notice}
         {opened.kind === 'text' ? (
@@ -232,8 +256,13 @@ export function Gone({ kind = 'secret' }: { kind?: 'secret' | 'request' }) {
         ];
   return (
     <Card>
-      <Heading focus>{kind === 'secret' ? 'This secret is no longer here' : 'This request link no longer works'}</Heading>
-      <p className="mt-2 text-ink-subtle">Nothing is stored for this link. Usually that's because:</p>
+      <PageHead
+        focus
+        title={kind === 'secret' ? 'This secret is no longer here' : 'This request link no longer works'}
+        scene={<IsoScene state="burned" />}
+      >
+        Nothing is stored for this link. Usually that's because:
+      </PageHead>
       <ul className="mt-4 space-y-3">
         {reasons.map(([title, body]) => (
           <li key={title} className="border-l-2 border-line-strong pl-3">

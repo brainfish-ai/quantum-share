@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigation, useRevalidator } from 'react-router';
+import { NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigation, useRevalidator } from 'react-router';
+import type { PageMeta } from '../lib/site';
+import { Faq } from './Faq';
 
 const navLink = (isActive: boolean) =>
   `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
@@ -24,6 +26,8 @@ export default function Layout() {
     return () => window.removeEventListener('popstate', onPop);
   }, [revalidator]);
   const sending = pathname === '/' || pathname === '/upload';
+  // Every indexed page carries the FAQPage JSON-LD from index.html, so each one shows the FAQ.
+  const indexed = useMatches().some((m) => (m.handle as PageMeta | undefined)?.canonical);
   return (
     <div className="flex min-h-dvh flex-col">
       <a
@@ -35,7 +39,7 @@ export default function Layout() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
           <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
-            <img src="/brainfish-mark.svg" alt="" width="36" height="19" className="h-[19px] w-9" />
+            <img src="/quantum-mark.svg" alt="" width="36" height="24" className="h-6 w-9" />
             <span className="flex items-baseline gap-1.5">
               <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
               <span className="text-sm text-ink-subtle">by Brainfish</span>
@@ -59,6 +63,11 @@ export default function Layout() {
         <div key={`${key}-${visit}`}>
           <Outlet />
         </div>
+        {indexed && (
+          <div className="mt-10">
+            <Faq />
+          </div>
+        )}
       </main>
 
       <footer className="border-t border-line bg-surface">
