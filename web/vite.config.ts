@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { defineConfig, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -54,8 +55,38 @@ function site(): Plugin {
   };
 }
 
+/**
+ * Subresource Integrity on the page's script and stylesheet, so the browser refuses either if
+ * its bytes differ from the build. The hashes are taken from the final bundle; `npm run
+ * check:integrity` re-reads them from dist to make sure.
+ */
+function integrity(): Plugin {
+  return {
+    name: 'quantum-share-integrity',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        return html.replace(/<(script|link)\b[^>]*>/g, (tag) => {
+          if (tag.includes('integrity=')) return tag;
+          if (tag.startsWith('<link') && !/\brel="(stylesheet|modulepreload)"/.test(tag)) return tag;
+          const url = /\b(?:src|href)="\/([^"]+)"/.exec(tag)?.[1];
+          const file = url ? bundle[url] : undefined;
+          if (!file) return tag;
+          const data = file.type === 'chunk' ? file.code : file.source;
+          const sri = `sha384-${createHash('sha384').update(data).digest('base64')}`;
+          const cors = tag.includes('crossorigin') ? '' : ' crossorigin';
+          return tag.replace(/\s*\/?>$/, (end) => ` integrity="${sri}"${cors}${end}`);
+        });
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), site()],
+  plugins: [react(), tailwindcss(), site(), integrity()],
   worker: { format: 'es' },
   build: { target: 'es2022' },
   server: { port: 5173, proxy },

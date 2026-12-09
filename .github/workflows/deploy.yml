@@ -155,6 +155,10 @@ jobs:
                 || { echo "::error::$url/s/* is missing X-Robots-Tag: noindex, nofollow"; exit 1; }
               grep -q "Disallow: /s/" <<<"$(curl -sf "$url/robots.txt")" \
                 || { echo "::error::$url/robots.txt doesn't disallow /s/"; exit 1; }
+              # The site must serve exactly this build, the same files a release's web-SHA256SUMS lists.
+              (cd web && npm run -s manifest) > web-SHA256SUMS
+              node web/scripts/verify-deployment.mjs "$url" web-SHA256SUMS \
+                || { echo "::error::$url serves files that differ from this build"; exit 1; }
               exit 0
             fi
             sleep 5
