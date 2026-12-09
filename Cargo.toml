@@ -18,12 +18,12 @@ authors = ["Ajain Vivek <1182600+ajainvivek@users.noreply.github.com>"]
 ml-kem = "0.3"
 hybrid-array = "0.4"
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
-chacha20poly1305 = "0.11"
-hkdf = "0.13"
-sha3 = "0.11"
-argon2 = { version = "0.5", features = ["std"] }  # 0.6 requires getrandom 0.4 which breaks WASM 'js' feature
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha3 = "0.10"
+argon2 = { version = "0.5", features = ["std"] }
 zeroize = { version = "1", features = ["derive"] }
-getrandom = { version = "=0.2.17", features = ["js"] }  # Pin to 0.2.x for WASM 'js' feature (0.3+ uses 'wasm_js')
+getrandom = { version = "0.2", features = ["js"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
