@@ -6,9 +6,8 @@ use axum::{
     Json, Router,
 };
 use fred::prelude::*;
-use quantum_share_core::{types::*, utils::*, EncryptionMode};
+use quantum_share_core::{types::*, utils::*};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 use tracing::{info, warn};
 
