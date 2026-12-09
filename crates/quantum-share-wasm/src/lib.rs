@@ -7,11 +7,10 @@ use quantum_share_core::{classic, pqc, types, utils};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
-/// Initialize WASM module (optional, for panic hooks in development)
+/// Initialize WASM module
 #[wasm_bindgen(start)]
 pub fn init() {
-    #[cfg(feature = "console_error_panic_hook")]
-    console_error_panic_hook::set_once();
+    // Note: console_error_panic_hook can be enabled as an optional feature for better browser debugging
 }
 
 /// Classic mode encryption result

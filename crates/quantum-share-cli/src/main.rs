@@ -314,7 +314,7 @@ fn main() -> Result<()> {
 
 fn extract_id(input: &str) -> String {
     if input.contains('/') {
-        input.split('/').last().unwrap().to_string()
+        input.split('/').next_back().unwrap().to_string()
     } else {
         input.to_string()
     }

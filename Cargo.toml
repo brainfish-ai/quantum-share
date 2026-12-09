@@ -32,14 +32,6 @@ base64 = "0.22"
 
 # Error handling
 thiserror = "2.0"
-anyhow = "1.0"
-
-# Async runtime
-tokio = { version = "1.42", features = ["full"] }
-
-# Logging
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]
 opt-level = "z"
