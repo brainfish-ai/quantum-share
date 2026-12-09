@@ -113,7 +113,7 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
       <Heading>Request a secret</Heading>
       <p className="mt-2 text-ink-subtle">
         Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
-        a key that only this browser holds, so nobody else can read the reply, including us.
+        a post-quantum key that only this browser holds, so nobody else can read the reply, including us.
       </p>
       <form onSubmit={submit} className="mt-6 space-y-6">
         <ExpiryPicker value={expiration} onChange={setExpiration} legend="Link works for" />

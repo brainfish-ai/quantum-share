@@ -100,23 +100,25 @@ export function CopyField({
   const isCopied = copied === 'v';
   return (
     <div className="min-w-0">
-      <label htmlFor={id} className="label">
+      <span id={`${id}-label`} className="label">
         {label}
-      </label>
-      <div className="flex">
-        <input
-          id={id}
-          readOnly
-          value={value}
-          data-testid={testId}
-          onFocus={(e) => e.currentTarget.select()}
+      </span>
+      <div className="flex flex-col sm:flex-row">
+        <div
+          role="textbox"
+          aria-readonly="true"
+          aria-labelledby={`${id}-label`}
           aria-describedby={hint ? `${id}-hint` : undefined}
-          className="min-w-0 flex-1 rounded-l-md border border-r-0 border-line-strong bg-mono-100 px-3 py-2 font-mono text-sm text-ink"
-        />
+          tabIndex={0}
+          data-testid={testId}
+          className="min-w-0 flex-1 rounded-t-md border border-line-strong bg-mono-100 px-3 py-2 font-mono text-sm leading-6 break-all text-ink select-all sm:rounded-l-md sm:rounded-tr-none sm:border-r-0"
+        >
+          {value}
+        </div>
         <button
           type="button"
           onClick={() => copy(value, 'v')}
-          className={`${primary ? 'btn-primary' : 'btn-secondary'} rounded-l-none`}
+          className={`${primary ? 'btn-primary' : 'btn-secondary'} rounded-t-none sm:rounded-l-none sm:rounded-tr-md`}
           aria-label={`Copy ${label.toLowerCase()}`}
         >
           {isCopied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}

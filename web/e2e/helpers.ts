@@ -12,7 +12,7 @@ export async function createText(
   await chooseOptions(page, opts);
   await page.getByRole('button', { name: 'Encrypt and create link' }).click();
   await expect(page.getByRole('heading', { name: 'Your secret is encrypted' })).toBeVisible();
-  return page.getByTestId('secret-link').inputValue();
+  return page.getByTestId('secret-link').innerText();
 }
 
 export async function chooseOptions(page: Page, opts: { passphrase?: string; keep?: boolean; expiry?: Expiry }) {
@@ -37,7 +37,7 @@ export async function createRequest(page: Page): Promise<string> {
   await page.goto('/request');
   await page.getByRole('button', { name: 'Create request link' }).click();
   await expect(page.getByRole('heading', { name: 'Your request link is ready' })).toBeVisible();
-  return page.getByTestId('request-link').inputValue();
+  return page.getByTestId('request-link').innerText();
 }
 
 /** A second, separate browser profile with the same device settings as the current project. */

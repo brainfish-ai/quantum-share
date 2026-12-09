@@ -16,6 +16,25 @@ test('text secret opens once, then is gone', async ({ page, request }) => {
   expect((await request.get(`/api/secrets/${secretId(link)}`)).status()).toBe(404);
 });
 
+test('no CSP violations or page errors during a full flow', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+  await page.addInitScript(() =>
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`),
+    ),
+  );
+  const response = await page.goto('/');
+  const csp = response?.headers()['content-security-policy'];
+  test.skip(!csp, 'the dev server sends no CSP; run against vite preview or nginx');
+  expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+
+  const link = await createText(page, 'under CSP', { passphrase: 'pw' });
+  expect(await openText(page, link, 'pw')).toBe('under CSP');
+  expect(problems).toEqual([]);
+});
+
 test('copy button puts the full link on the clipboard', async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -28,8 +47,8 @@ test('copy button puts the full link on the clipboard', async ({ page, context, 
 test('link and key sent separately; a wrong key can be retried', async ({ page }) => {
   await createText(page, 'split delivery');
   await page.getByRole('button', { name: 'Send link and key separately' }).click();
-  const short = await page.getByTestId('short-link').inputValue();
-  const key = await page.getByTestId('decryption-key').inputValue();
+  const short = await page.getByTestId('short-link').innerText();
+  const key = await page.getByTestId('decryption-key').innerText();
   expect(short).not.toContain('#');
 
   await page.goto(short);
@@ -101,7 +120,7 @@ test('file upload with drag-free picker, download on open', async ({ page }, inf
   await expect(page.getByTestId('selected-file')).toHaveText('quarterly report.bin');
   await page.getByRole('button', { name: 'Encrypt file and create link' }).click();
   await expect(page.getByRole('heading', { name: 'Your file is encrypted' })).toBeVisible();
-  const link = await page.getByTestId('secret-link').inputValue();
+  const link = await page.getByTestId('secret-link').innerText();
 
   await page.goto(link);
   await expect(page.getByRole('heading', { name: 'Someone sent you a file' })).toBeVisible();

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { Clock, Flame, KeyRound, Repeat } from 'lucide-react';
+import { ChevronDown, Clock, Flame, KeyRound, Repeat } from 'lucide-react';
 import { api, ApiError, type Expiration } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
@@ -94,14 +94,8 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
 
   return (
     <Card>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <Heading>{mode === 'text' ? 'Send a secret' : 'Send a file'}</Heading>
-          <p className="mt-2 text-ink-subtle">
-            Encrypted in your browser. The server only stores ciphertext it can't read.
-          </p>
-        </div>
-      </div>
+      <Heading>{mode === 'text' ? 'Send a secret' : 'Send a file'}</Heading>
+      <p className="mt-2 text-ink-subtle">Encrypted in your browser. The server only stores ciphertext it can't read.</p>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         <ModeTabs mode={mode} />
         {mode === 'text' ? (
@@ -201,7 +195,8 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
             aria-controls="separate-key"
             onClick={() => setSeparate((v) => !v)}
           >
-            {separate ? 'Hide separate link and key' : 'Send link and key separately'}
+            Send link and key separately
+            <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
           </button>
           {separate && (
             <div id="separate-key" className="mt-3 space-y-4 rounded-md border border-line p-4">
