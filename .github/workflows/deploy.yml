@@ -151,9 +151,9 @@ jobs:
                 echo "::error::RESEND_API_KEY is set but $url has email turned off. Check PUBLIC_URL for $TARGET in wrangler.jsonc and the Worker logs."
                 exit 1
               fi
-              curl -sfI "$url/s/check" | grep -qi "x-robots-tag: noindex, nofollow" \
+              grep -qi "x-robots-tag: noindex, nofollow" <<<"$(curl -sfI "$url/s/check")" \
                 || { echo "::error::$url/s/* is missing X-Robots-Tag: noindex, nofollow"; exit 1; }
-              curl -sf "$url/robots.txt" | grep -q "Disallow: /s/" \
+              grep -q "Disallow: /s/" <<<"$(curl -sf "$url/robots.txt")" \
                 || { echo "::error::$url/robots.txt doesn't disallow /s/"; exit 1; }
               exit 0
             fi

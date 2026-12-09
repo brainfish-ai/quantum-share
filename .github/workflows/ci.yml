@@ -266,13 +266,13 @@ jobs:
           grep -qi "cache-control: no-cache" headers.txt
           grep -qi "referrer-policy: no-referrer" headers.txt
           grep -qi "x-robots-tag: noindex, nofollow" headers.txt
-          curl -sfI http://127.0.0.1:8787/api/config | grep -qi "x-robots-tag: noindex, nofollow"
-          if curl -sfI http://127.0.0.1:8787/ | grep -qi "x-robots-tag"; then echo "::error::/ must be indexable"; exit 1; fi
+          grep -qi "x-robots-tag: noindex, nofollow" <<<"$(curl -sfI http://127.0.0.1:8787/api/config)"
+          if grep -qi "x-robots-tag" <<<"$(curl -sfI http://127.0.0.1:8787/)"; then echo "::error::/ must be indexable"; exit 1; fi
           for file in robots.txt sitemap.xml llms.txt site.webmanifest favicon.ico og-image.png; do
             curl -sf -o /dev/null "http://127.0.0.1:8787/$file"
           done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/assets/missing.js)" = 404
-          curl -sfI http://127.0.0.1:8788/ | grep -qi "frame-src https://challenges.cloudflare.com"
+          grep -qi "frame-src https://challenges.cloudflare.com" <<<"$(curl -sfI http://127.0.0.1:8788/)"
 
       - name: Run Playwright against the Worker (desktop and mobile)
         working-directory: web
@@ -331,13 +331,13 @@ jobs:
           grep -qi "content-security-policy: .*wasm-unsafe-eval" headers.txt
           grep -qi "referrer-policy: no-referrer" headers.txt
           grep -qi "x-robots-tag: noindex, nofollow" headers.txt
-          curl -sfI http://127.0.0.1:8080/api/config | grep -qi "x-robots-tag: noindex, nofollow"
-          if curl -sfI http://127.0.0.1:8080/ | grep -qi "x-robots-tag"; then echo "::error::/ must be indexable"; exit 1; fi
-          curl -sf http://127.0.0.1:8080/ | grep -q "Quantum Share by Brainfish"
-          curl -sf http://127.0.0.1:8080/robots.txt | grep -q "Disallow: /s/"
+          grep -qi "x-robots-tag: noindex, nofollow" <<<"$(curl -sfI http://127.0.0.1:8080/api/config)"
+          if grep -qi "x-robots-tag" <<<"$(curl -sfI http://127.0.0.1:8080/)"; then echo "::error::/ must be indexable"; exit 1; fi
+          grep -q "Quantum Share by Brainfish" <<<"$(curl -sf http://127.0.0.1:8080/)"
+          grep -q "Disallow: /s/" <<<"$(curl -sf http://127.0.0.1:8080/robots.txt)"
           # The WASM module is served with the right type
           wasm=$(docker exec web sh -c 'ls /usr/share/nginx/html/assets | grep "\.wasm$"')
-          curl -sfI "http://127.0.0.1:8080/assets/$wasm" | grep -qi "content-type: application/wasm"
+          grep -qi "content-type: application/wasm" <<<"$(curl -sfI "http://127.0.0.1:8080/assets/$wasm")"
           # nginx proxies the API: an unknown secret is a JSON 404 from the API
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/secrets/nope)" = 404
           # nginx accepts a 12 MB body and the API rejects it as invalid, not as too large for nginx
