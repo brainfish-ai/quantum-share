@@ -14,7 +14,8 @@ hkdf = { workspace = true }
 sha3 = { workspace = true }
 argon2 = { workspace = true }
 zeroize = { workspace = true }
-rand = { workspace = true }
+rand = "0.8"
+rand_core = "0.6"
 hybrid-array = "0.4"
 getrandom = { workspace = true }
 

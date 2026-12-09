@@ -4,12 +4,12 @@ use argon2::{
     Argon2, Params,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rand::Rng;
 
 /// Generate cryptographically secure random bytes
 pub fn generate_random_bytes(len: usize) -> Result<Vec<u8>> {
     let mut bytes = vec![0u8; len];
-    rand::thread_rng().fill(&mut bytes[..]);
+    getrandom::getrandom(&mut bytes)
+        .map_err(|_| Error::Encryption("Failed to generate random bytes".into()))?;
     Ok(bytes)
 }
 
