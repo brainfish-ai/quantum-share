@@ -2,11 +2,6 @@
 //!
 //! Uses hybrid X25519 + ML-KEM-768 (NIST FIPS 203) for key encapsulation,
 //! then XChaCha20-Poly1305 for data encryption.
-//!
-//! Security against both classical and quantum adversaries:
-//! - ML-KEM-768 for quantum resistance
-//! - X25519 for classical security and performance
-//! - Hybrid construction: even if ML-KEM is broken, X25519 provides fallback
 
 use crate::{
     types::{EncryptionMode, PqcEncrypted},
@@ -17,22 +12,27 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
 };
-use ml_kem::{kem::Encapsulate, Decapsulate, EncodedSizeUser, KemCore, MlKem768};
+use kem::Encapsulate as _;
+use ml_kem::{Decapsulate, Encapsulate, MlKem768};
 use x25519_dalek::{EphemeralSecret, PublicKey as X25519PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
 const NONCE_SIZE: usize = 24;
+const ML_KEM_PK_SIZE: usize = 1184; // ML-KEM-768 public key size
+const ML_KEM_CT_SIZE: usize = 1088; // ML-KEM-768 ciphertext size
+const ML_KEM_SEED_SIZE: usize = 64; // ML-KEM-768 seed size
 
 /// Hybrid public key (X25519 || ML-KEM-768)
+#[derive(Clone)]
 pub struct HybridPublicKey {
     pub x25519: X25519PublicKey,
-    pub ml_kem: ml_kem::EncapsulationKey<MlKem768>,
+    pub ml_kem: Vec<u8>, // Store as bytes for simplicity
 }
 
 /// Hybrid secret key
 pub struct HybridSecretKey {
     pub x25519: StaticSecret,
-    pub ml_kem: ml_kem::DecapsulationKey<MlKem768>,
+    pub ml_kem_seed: [u8; ML_KEM_SEED_SIZE], // Store seed for key generation
 }
 
 impl HybridPublicKey {
@@ -40,27 +40,21 @@ impl HybridPublicKey {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(self.x25519.as_bytes());
-        bytes.extend_from_slice(&self.ml_kem.as_bytes());
+        bytes.extend_from_slice(&self.ml_kem);
         bytes
     }
 
     /// Decode from bytes
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != 32 + MlKem768::EncapsulationKeySize::USIZE {
+        if bytes.len() != 32 + ML_KEM_PK_SIZE {
             return Err(Error::InvalidKeySize {
-                expected: 32 + MlKem768::EncapsulationKeySize::USIZE,
+                expected: 32 + ML_KEM_PK_SIZE,
                 got: bytes.len(),
             });
         }
 
         let x25519 = X25519PublicKey::from(<[u8; 32]>::try_from(&bytes[..32]).unwrap());
-        let ml_kem =
-            ml_kem::EncapsulationKey::from_bytes(bytes[32..].try_into().map_err(|_| {
-                Error::InvalidKeySize {
-                    expected: MlKem768::EncapsulationKeySize::USIZE,
-                    got: bytes.len() - 32,
-                }
-            })?);
+        let ml_kem = bytes[32..].to_vec();
 
         Ok(Self { x25519, ml_kem })
     }
@@ -69,6 +63,7 @@ impl HybridPublicKey {
 impl Zeroize for HybridSecretKey {
     fn zeroize(&mut self) {
         self.x25519.zeroize();
+        self.ml_kem_seed.zeroize();
     }
 }
 
@@ -78,17 +73,21 @@ pub fn generate_hybrid_keypair() -> Result<(HybridPublicKey, HybridSecretKey)> {
     let x25519_secret = StaticSecret::random_from_rng(rand::thread_rng());
     let x25519_public = X25519PublicKey::from(&x25519_secret);
 
-    // Generate ML-KEM-768 keypair
-    let (ml_kem_dk, ml_kem_ek) = MlKem768::generate(&mut rand::thread_rng());
+    // Generate ML-KEM-768 seed and keypair
+    let ml_kem_seed = generate_random_bytes(ML_KEM_SEED_SIZE)?
+        .try_into()
+        .unwrap();
+    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(&ml_kem_seed);
+    let ek = dk.encapsulation_key();
 
     Ok((
         HybridPublicKey {
             x25519: x25519_public,
-            ml_kem: ml_kem_ek,
+            ml_kem: ek.to_bytes().to_vec(),
         },
         HybridSecretKey {
             x25519: x25519_secret,
-            ml_kem: ml_kem_dk,
+            ml_kem_seed,
         },
     ))
 }
@@ -107,13 +106,21 @@ pub fn encrypt_pqc(
     let x25519_shared = ephemeral_secret.diffie_hellman(&recipient_public_key.x25519);
 
     // ML-KEM-768 encapsulation
-    let (ml_kem_ciphertext, ml_kem_shared) = recipient_public_key
+    let ek_bytes: &[u8; ML_KEM_PK_SIZE] = recipient_public_key
         .ml_kem
-        .encapsulate(&mut rand::thread_rng())
-        .map_err(|e| Error::Encryption(format!("ML-KEM encapsulation failed: {}", e)))?;
+        .as_slice()
+        .try_into()
+        .map_err(|_| Error::InvalidKeySize {
+            expected: ML_KEM_PK_SIZE,
+            got: recipient_public_key.ml_kem.len(),
+        })?;
+    
+    let ek_array: ml_kem::hybrid_array::Array<u8, _> = (*ek_bytes).into();
+    let ek = ml_kem::EncapsulationKey::<MlKem768>::from(ek_array);
+    let (ct, ss) = ek.encapsulate_with_rng(&mut rand::thread_rng());
 
     // Combine shared secrets using HKDF
-    let encryption_key = combine_keys(x25519_shared.as_bytes(), &ml_kem_shared)?;
+    let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
 
     // Apply passphrase if provided
     let final_key = if let Some(pass) = passphrase {
@@ -138,7 +145,7 @@ pub fn encrypt_pqc(
         mode: EncryptionMode::Pqc,
         ciphertext: bytes_to_base64(&ciphertext),
         nonce: bytes_to_base64(&nonce_bytes),
-        ml_kem_ciphertext: bytes_to_base64(&ml_kem_ciphertext),
+        ml_kem_ciphertext: bytes_to_base64(ct.as_bytes()),
         ephemeral_x25519_public: bytes_to_base64(ephemeral_public.as_bytes()),
         algorithm: "hybrid-x25519-mlkem768".to_string(),
     })
@@ -165,18 +172,18 @@ pub fn decrypt_pqc(
 
     // ML-KEM-768 decapsulation
     let ml_kem_ciphertext_bytes = base64_to_bytes(&encrypted.ml_kem_ciphertext)?;
-    let ml_kem_ciphertext: ml_kem::CiphertextSize<MlKem768> = ml_kem_ciphertext_bytes
+    let ct_bytes: &[u8; ML_KEM_CT_SIZE] = ml_kem_ciphertext_bytes
         .as_slice()
         .try_into()
         .map_err(|_| Error::InvalidCiphertext)?;
     
-    let ml_kem_shared = secret_key
-        .ml_kem
-        .decapsulate(&ml_kem_ciphertext)
-        .map_err(|e| Error::Decryption(format!("ML-KEM decapsulation failed: {}", e)))?;
+    let ct_array: ml_kem::hybrid_array::Array<u8, _> = (*ct_bytes).into();
+    let ct = ml_kem::Ciphertext::<MlKem768>::from(ct_array);
+    let dk = ml_kem::DecapsulationKey::<MlKem768>::from_seed(secret_key.ml_kem_seed.into());
+    let ss = dk.decapsulate(&ct);
 
     // Combine shared secrets
-    let encryption_key = combine_keys(x25519_shared.as_bytes(), &ml_kem_shared)?;
+    let encryption_key = combine_keys(x25519_shared.as_bytes(), ss.as_ref())?;
 
     // Apply passphrase if provided
     let final_key = if let Some(pass) = passphrase {

@@ -32,7 +32,7 @@ fn test_classic_binary_data() {
     let data = vec![0u8, 1, 2, 3, 4, 255];
     let (encrypted, key) = encrypt_classic(&data, None, None).unwrap();
     let decrypted = decrypt_classic(&encrypted, &key, None).unwrap();
-    assert_eq!(data, decrypted.as_ref());
+    assert_eq!(data.as_slice(), decrypted.as_slice());
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn test_pqc_binary_data() {
     let encrypted = encrypt_pqc(&data, &public_key, None).unwrap();
     let decrypted = decrypt_pqc(&encrypted, &secret_key, None).unwrap();
     
-    assert_eq!(data, decrypted.as_ref());
+    assert_eq!(data.as_slice(), decrypted.as_slice());
 }
 
 #[test]

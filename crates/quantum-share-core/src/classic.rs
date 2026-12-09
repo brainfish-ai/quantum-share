@@ -12,7 +12,7 @@ use crate::{
     Error, Result,
 };
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
+    aead::{Aead, KeyInit},
     XChaCha20Poly1305, XNonce,
 };
 use zeroize::Zeroizing;

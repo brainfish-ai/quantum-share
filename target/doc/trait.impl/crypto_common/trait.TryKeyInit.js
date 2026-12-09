@@ -1,0 +1,9 @@
+(function() {
+    const implementors = Object.fromEntries([["ml_kem",[["impl&lt;P&gt; <a class=\"trait\" href=\"ml_kem/trait.TryKeyInit.html\" title=\"trait ml_kem::TryKeyInit\">TryKeyInit</a> for <a class=\"struct\" href=\"ml_kem/struct.EncapsulationKey.html\" title=\"struct ml_kem::EncapsulationKey\">EncapsulationKey</a>&lt;P&gt;<div class=\"where\">where\n    P: KemParams,</div>",0]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":59,"fragment_lengths":[331]}
