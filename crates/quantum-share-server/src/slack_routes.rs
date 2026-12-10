@@ -724,7 +724,11 @@ pub async fn receive_request<B: Backend + SlackBackend>(
     }
 
     // Verify flow exists and user matches
-    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+    let flow = match state
+        .backend
+        .get_slack_request_flow(&flow_token.request_id)
+        .await
+    {
         Ok(Some(f)) => f,
         _ => {
             let redirect_url = format!("{}/expired?reason=expired", state.public_url);
@@ -740,7 +744,9 @@ pub async fn receive_request<B: Backend + SlackBackend>(
     // Pass token and sender info to web app - it will include token in create_request, where we'll consume it atomically
     let redirect_url = format!(
         "{}/request?slack_token={}&slack_sender={}",
-        state.public_url, token, urlencoding::encode(&flow.sender_slack_user_id)
+        state.public_url,
+        token,
+        urlencoding::encode(&flow.sender_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
@@ -774,7 +780,11 @@ pub async fn compose_request<B: Backend + SlackBackend>(
     }
 
     // Verify flow exists, user matches, and state is correct
-    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+    let flow = match state
+        .backend
+        .get_slack_request_flow(&flow_token.request_id)
+        .await
+    {
         Ok(Some(f)) => f,
         _ => {
             let redirect_url = format!("{}/expired?reason=expired", state.public_url);
@@ -802,18 +812,23 @@ pub async fn compose_request<B: Backend + SlackBackend>(
     };
 
     // Calculate fingerprint from the recipient's public key
-    let fingerprint = match quantum_share_core::utils::base64_to_bytes(&record.stored.request.public_key) {
-        Ok(bytes) => quantum_share_core::fingerprint(&bytes),
-        Err(_) => {
-            let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
-            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
-        }
-    };
+    let fingerprint =
+        match quantum_share_core::utils::base64_to_bytes(&record.stored.request.public_key) {
+            Ok(bytes) => quantum_share_core::fingerprint(&bytes),
+            Err(_) => {
+                let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+                return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())])
+                    .into_response();
+            }
+        };
 
     // Redirect with fingerprint in fragment, token and recipient info in query
     let redirect_url = format!(
         "{}/r/{}#{}?slack_token={}&slack_recipient={}",
-        state.public_url, flow_token.request_id, fingerprint, token,
+        state.public_url,
+        flow_token.request_id,
+        fingerprint,
+        token,
         urlencoding::encode(&flow.recipient_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
@@ -848,7 +863,11 @@ pub async fn open_request<B: Backend + SlackBackend>(
     }
 
     // Verify flow exists, user matches, and state is correct
-    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+    let flow = match state
+        .backend
+        .get_slack_request_flow(&flow_token.request_id)
+        .await
+    {
         Ok(Some(f)) => f,
         _ => {
             let redirect_url = format!("{}/expired?reason=expired", state.public_url);
@@ -869,7 +888,9 @@ pub async fn open_request<B: Backend + SlackBackend>(
     // Pass token and sender info to web app with request_id - it will include token in collect_reply
     let redirect_url = format!(
         "{}/requests/{}?slack_token={}&slack_sender={}",
-        state.public_url, flow_token.request_id, token,
+        state.public_url,
+        flow_token.request_id,
+        token,
         urlencoding::encode(&flow.sender_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()

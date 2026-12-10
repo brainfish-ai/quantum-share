@@ -33,7 +33,13 @@ struct NudgeResponse {
 
 /// Send one nudge to a Slack user in a DM thread
 #[cfg(not(target_arch = "wasm32"))]
-async fn send_nudge(bot_token: &str, channel: &str, thread_ts: &str, text: &str, api_base_url: &str) -> Result<()> {
+async fn send_nudge(
+    bot_token: &str,
+    channel: &str,
+    thread_ts: &str,
+    text: &str,
+    api_base_url: &str,
+) -> Result<()> {
     let client = reqwest::Client::new();
     let response: NudgeResponse = client
         .post(format!("{}/chat.postMessage", api_base_url))
