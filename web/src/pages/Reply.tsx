@@ -114,6 +114,18 @@ function ReplyForm({
   const [passphrase, setPassphrase] = useState('');
   const [errors, setErrors] = useState<Partial<Record<'content' | 'passphrase' | 'form', string>>>({});
   const [busy, setBusy] = useState(false);
+  
+  // Extract and clear slack_token from URL
+  const [slackToken] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const slackTok = params.get('slack_token');
+    if (slackTok) {
+      params.delete('slack_token');
+      const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', newUrl);
+    }
+    return slackTok;
+  });
 
   useEffect(() => setErrors({}), [mode]);
 
@@ -133,7 +145,8 @@ function ReplyForm({
       const isFile = mode === 'file';
       const encrypted = await crypto.encryptReply(data, status.public_key, id, isFile, usePassphrase ? passphrase : undefined);
       data.fill(0);
-      await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile });
+      const headers = slackToken ? { 'x-slack-token': slackToken } : undefined;
+      await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile }, headers);
       onSent();
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });

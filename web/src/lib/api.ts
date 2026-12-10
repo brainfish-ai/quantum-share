@@ -122,11 +122,11 @@ export const api = {
   requestStatus: (id: string, token: string) =>
     request<RequestStatus>(`/api/requests/${enc(id)}`, { headers: bearer(token) }),
 
-  reply: (id: string, token: string, body: { encrypted_data: unknown; is_file: boolean }) =>
-    post<null>(`/api/requests/${enc(id)}/reply`, body, bearer(token)),
+  reply: (id: string, token: string, body: { encrypted_data: unknown; is_file: boolean }, headers?: Record<string, string>) =>
+    post<null>(`/api/requests/${enc(id)}/reply`, body, bearer(token, headers)),
 
-  collect: (id: string, token: string) =>
-    post<CollectedReply>(`/api/requests/${enc(id)}/collect`, undefined, bearer(token)),
+  collect: (id: string, token: string, headers?: Record<string, string>) =>
+    post<CollectedReply>(`/api/requests/${enc(id)}/collect`, undefined, bearer(token, headers)),
 
   revoke: (id: string, token: string) =>
     request<null>(`/api/requests/${enc(id)}`, { method: 'DELETE', headers: bearer(token) }),

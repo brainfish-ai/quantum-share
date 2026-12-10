@@ -92,6 +92,18 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
   const [emailError, setEmailError] = useState<string>();
   const config = useServerConfig();
   const human = useHumanCheck(config?.turnstile_site_key);
+  
+  // Extract and clear slack_token from URL
+  const [slackToken] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('slack_token');
+    if (token) {
+      params.delete('slack_token');
+      const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', newUrl);
+    }
+    return token;
+  });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -108,6 +120,10 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
     try {
       await prepareStorage();
       const k = await crypto.generateRequestKey();
+      const headers = await human.headers();
+      if (slackToken) {
+        headers['x-slack-token'] = slackToken;
+      }
       const res = await api
         .createRequest(
           {
@@ -117,7 +133,7 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
             expiration,
             ...(notify ? { notify_email: address } : {}),
           },
-          await human.headers(),
+          headers,
         )
         .finally(human.reset);
       const stored: StoredRequest = {
@@ -454,6 +470,18 @@ export function RequestDetailPage() {
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  
+  // Extract and clear slack_token from URL
+  const [slackToken] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('slack_token');
+    if (token) {
+      params.delete('slack_token');
+      const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', newUrl);
+    }
+    return token;
+  });
 
   if (opened) {
     return (
@@ -501,7 +529,8 @@ export function RequestDetailPage() {
     try {
       let reply = (await loadRequests()).find((r) => r.id === stored.id)?.reply;
       if (!reply) {
-        reply = await api.collect(stored.id, stored.token!);
+        const headers = slackToken ? { 'x-slack-token': slackToken } : undefined;
+        reply = await api.collect(stored.id, stored.token!, headers);
         await saveReply(stored.id, reply);
       }
       let plain: Uint8Array;
