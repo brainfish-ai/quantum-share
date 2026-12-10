@@ -304,12 +304,28 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         let receive_url = format!("{}/request/receive?token={}", state.public_url, receive_token);
         
         // Send DM to recipient
-        // Note: chat.postMessage with a user ID as channel opens a DM
         let install = state.backend.get_workspace_install(&command.team_id).await?.ok_or(ApiError::NotFound)?;
-        let _bot_token = crate::slack::decrypt_token(&install.encrypted_bot_token, &command.team_id, &state.config.token_encryption_key)?;
+        let bot_token = crate::slack::decrypt_token(&install.encrypted_bot_token, &command.team_id, &state.config.token_encryption_key)?;
         
-        // TODO: Send actual DM with Block Kit button
-        // For now, acknowledge to sender
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (dm_channel, dm_ts) = post_dm_with_button(
+                &bot_token,
+                &recipient_user_id,
+                &format!("<@{}> wants to send you a secret securely.", command.user_id),
+                "Receive securely",
+                &receive_url,
+            ).await?;
+            
+            // Update flow with DM channel and ts
+            state.backend.update_slack_request_flow_state(
+                &request_id,
+                quantum_share_core::types::SlackRequestState::Created,
+                quantum_share_core::types::SlackRequestState::Created, // State stays Created until recipient clicks
+                Some(dm_channel),
+                Some(dm_ts),
+            ).await?;
+        }
         
         return Ok(Json(CommandResponse::ephemeral(&format!(
             "✓ Request sent! <@{}> will receive a DM with a secure link to generate their key pair.\n\n\
@@ -642,4 +658,194 @@ async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> 
     }
 
     Ok(())
+}
+
+/// Handle recipient clicking "Receive securely" button
+pub async fn receive_request<B: Backend + SlackBackend>(
+    State(state): State<SlackState<B>>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response> {
+    let token = params.get("token").ok_or(ApiError::BadRequest("missing_token", "token parameter required".into()))?;
+    
+    // Verify and consume token
+    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    
+    if flow_token.purpose != crate::slack::RequestTokenPurpose::Receive {
+        return Err(ApiError::Forbidden("wrong_purpose", "this token is not for receiving".into()));
+    }
+    
+    // Consume token (single-use)
+    let consumed = state.backend.consume_request_flow_token(&flow_token.nonce, 24 * 3600).await?;
+    if !consumed {
+        return Err(ApiError::Forbidden("token_used", "this link has already been used".into()));
+    }
+    
+    // Get flow
+    let flow = state.backend.get_slack_request_flow(&flow_token.request_id).await?
+        .ok_or(ApiError::NotFound)?;
+    
+    // Verify user matches
+    if flow.recipient_slack_user_id != flow_token.slack_user_id {
+        return Err(ApiError::Forbidden("wrong_user", "this link is for a different user".into()));
+    }
+    
+    // Redirect to web app request creation page
+    let redirect_url = format!("{}/request?request_id={}", state.public_url, flow_token.request_id);
+    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+}
+
+/// Handle sender clicking compose button after recipient is ready
+pub async fn compose_request<B: Backend + SlackBackend>(
+    State(state): State<SlackState<B>>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response> {
+    let token = params.get("token").ok_or(ApiError::BadRequest("missing_token", "token parameter required".into()))?;
+    
+    // Verify and consume token
+    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    
+    if flow_token.purpose != crate::slack::RequestTokenPurpose::Compose {
+        return Err(ApiError::Forbidden("wrong_purpose", "this token is not for composing".into()));
+    }
+    
+    // Consume token (single-use)
+    let consumed = state.backend.consume_request_flow_token(&flow_token.nonce, 24 * 3600).await?;
+    if !consumed {
+        return Err(ApiError::Forbidden("token_used", "this link has already been used".into()));
+    }
+    
+    // Get flow
+    let flow = state.backend.get_slack_request_flow(&flow_token.request_id).await?
+        .ok_or(ApiError::NotFound)?;
+    
+    // Verify user matches
+    if flow.sender_slack_user_id != flow_token.slack_user_id {
+        return Err(ApiError::Forbidden("wrong_user", "this link is for a different user".into()));
+    }
+    
+    // Verify state is RecipientReady
+    if flow.state != quantum_share_core::types::SlackRequestState::RecipientReady {
+        return Err(ApiError::BadRequest("wrong_state", "recipient is not ready yet".into()));
+    }
+    
+    // Redirect to web app upload/create page with request context
+    let redirect_url = format!("{}/upload?request_id={}", state.public_url, flow_token.request_id);
+    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+}
+
+/// Handle recipient clicking to open secret
+pub async fn open_request<B: Backend + SlackBackend>(
+    State(state): State<SlackState<B>>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Response> {
+    let token = params.get("token").ok_or(ApiError::BadRequest("missing_token", "token parameter required".into()))?;
+    
+    // Verify and consume token
+    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    
+    if flow_token.purpose != crate::slack::RequestTokenPurpose::Open {
+        return Err(ApiError::Forbidden("wrong_purpose", "this token is not for opening".into()));
+    }
+    
+    // Consume token (single-use)
+    let consumed = state.backend.consume_request_flow_token(&flow_token.nonce, 24 * 3600).await?;
+    if !consumed {
+        return Err(ApiError::Forbidden("token_used", "this link has already been used".into()));
+    }
+    
+    // Get flow
+    let flow = state.backend.get_slack_request_flow(&flow_token.request_id).await?
+        .ok_or(ApiError::NotFound)?;
+    
+    // Verify user matches
+    if flow.recipient_slack_user_id != flow_token.slack_user_id {
+        return Err(ApiError::Forbidden("wrong_user", "this link is for a different user".into()));
+    }
+    
+    // Verify state is SecretReady
+    if flow.state != quantum_share_core::types::SlackRequestState::SecretReady {
+        return Err(ApiError::BadRequest("wrong_state", "no secret available yet".into()));
+    }
+    
+    // Redirect to web app view page with request context to decrypt
+    let redirect_url = format!("{}/view?request_id={}", state.public_url, flow_token.request_id);
+    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn post_dm_with_button(
+    bot_token: &str,
+    user_id: &str,
+    text: &str,
+    button_text: &str,
+    button_url: &str,
+) -> Result<(String, String)> {
+    let client = reqwest::Client::new();
+    
+    #[derive(Serialize)]
+    struct BlockMessage {
+        channel: String,
+        text: String,
+        blocks: Vec<serde_json::Value>,
+        unfurl_links: bool,
+        unfurl_media: bool,
+    }
+    
+    #[derive(Deserialize)]
+    struct BlockMessageResponse {
+        ok: bool,
+        error: Option<String>,
+        channel: Option<String>,
+        ts: Option<String>,
+    }
+    
+    let response: BlockMessageResponse = client
+        .post("https://slack.com/api/chat.postMessage")
+        .header("Authorization", format!("Bearer {}", bot_token))
+        .header("Content-Type", "application/json; charset=utf-8")
+        .json(&BlockMessage {
+            channel: user_id.to_string(),
+            text: text.to_string(),
+            blocks: vec![
+                serde_json::json!({
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": text
+                    }
+                }),
+                serde_json::json!({
+                    "type": "actions",
+                    "elements": [{
+                        "type": "button",
+                        "text": {
+                            "type": "plain_text",
+                            "text": button_text
+                        },
+                        "url": button_url,
+                        "style": "primary"
+                    }]
+                }),
+            ],
+            unfurl_links: false,
+            unfurl_media: false,
+        })
+        .send()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack api error: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
+    
+    if !response.ok {
+        return Err(ApiError::Unavailable(
+            "slack_error",
+            response.error.unwrap_or_else(|| "failed to post DM".into()),
+        ));
+    }
+    
+    let channel = response.channel.ok_or_else(|| ApiError::internal("no channel in DM response"))?;
+    let ts = response.ts.ok_or_else(|| ApiError::internal("no ts in DM response"))?;
+    
+    Ok((channel, ts))
 }
