@@ -477,7 +477,8 @@ async fn open_secret<B: Backend>(
 ) -> Result<Response> {
     let meta = live_secret(&st.backend, &id, &headers).await?;
 
-    // Secrets created via Slack require Turnstile verification to prevent automated unfurling
+    // Secrets created via Slack require Turnstile verification to prevent automated unfurling.
+    // Fail closed: if Turnstile isn't configured, the secret can't be opened (not bypassed).
     if meta.requires_human_check {
         if st.config.turnstile.is_none() {
             return Err(ApiError::Forbidden(
