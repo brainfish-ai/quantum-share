@@ -2,6 +2,8 @@
 
 Quantum Share can be installed as a Slack app to share secrets directly from Slack.
 
+**Note**: The Slack integration currently runs only on the Cloudflare Worker deployment (`quantum-share-worker`). Self-hosted servers (`quantum-share-api`) do not expose the `/slack/*` routes. This may change in a future release.
+
 ## Security Note: Posted Links
 
 When a secret link is posted to Slack via "Post to Slack":
@@ -27,7 +29,7 @@ Quantum Share can be installed as a Slack app, letting teams share secrets secur
 
 ## Security
 
-The core rule: **the server and Slack never see plaintext or encryption keys.**
+Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. Links you post through Slack pass through Slack and our server in transit.
 
 - **Don't type secrets into Slack.** The app refuses to process commands that look like they might contain secrets and tells the user to use the button instead, which opens the web app where encryption happens before upload.
 
@@ -178,9 +180,11 @@ Before going live:
 
 ## Troubleshooting
 
-**"The server and Slack never see plaintext or keys" — how is that possible?**
+**What about the "server never sees plaintext or keys" claim?**
 
-The Slack app is a convenience wrapper around the existing web flows. When you run `/qshare`, the app doesn't ask you to paste a secret into Slack. It gives you a button that opens the web app in your browser, where you type the secret and encrypt it before it leaves your machine. The signed context token tells the web app which workspace and user you are, so after you create the link, the app can optionally post it to the channel or DM for you. The secret itself, the key, and any passphrase stay out of Slack and the server's logs.
+Secrets are encrypted in your browser before upload. Quantum Share stores only ciphertext at rest. However, when you post a link through Slack, the complete URL (including the key fragment after #) passes through Slack and our server in transit, so the posted link can be decrypted. This is inherent to posting: Slack must receive the complete URL to post it.
+
+The Slack app is a convenience wrapper around the existing web flows. When you run `/qshare`, the app doesn't ask you to paste a secret into Slack. It gives you a button that opens the web app in your browser, where you type the secret and encrypt it before it leaves your machine. The signed context token tells the web app which workspace and user you are, so after you create the link, the app can optionally post it to the channel or DM for you.
 
 **Slash command returns "Failed to verify signature"**
 

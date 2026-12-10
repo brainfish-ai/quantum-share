@@ -170,8 +170,7 @@ browser.
 
 ## Slack
 
-Install Quantum Share in your Slack workspace to share secrets without leaving Slack. Encryption still
-happens in your browser — the server and Slack never see plaintext or keys.
+Install Quantum Share in your Slack workspace to share secrets without leaving Slack. Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. Links you post through Slack pass through Slack and our server in transit.
 
 ```
 /qshare              # Share a secret

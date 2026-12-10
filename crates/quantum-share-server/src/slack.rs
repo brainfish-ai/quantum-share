@@ -374,7 +374,8 @@ pub fn help_text() -> &'static str {
      • `/qshare` or `/qshare @user` — Share a secret securely. Opens the web app where you encrypt before upload.\n\
      • `/qshare request @user` — Request a secret from someone. They encrypt their reply to your post-quantum key.\n\
      • `/qshare help` — Show this help.\n\n\
-     Links open once and the server never sees plaintext or keys. \
+     Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. \
+     Links you post through Slack pass through Slack and our server in transit. \
      Learn more at https://share.brainfish.ai/security"
 }
 

@@ -33,7 +33,7 @@ export function parseAndClearSlackContext(): string | null {
  */
 export async function verifySlackContext(token: string): Promise<SlackContext | null> {
   try {
-    const response = await fetch('/api/slack/verify', {
+    const response = await fetch('/slack/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
@@ -62,7 +62,7 @@ export async function verifySlackContext(token: string): Promise<SlackContext | 
  * Post a secret link to Slack
  */
 export async function postToSlack(token: string, link: string): Promise<void> {
-  const response = await fetch('/api/slack/post', {
+  const response = await fetch('/slack/post', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ token, link }),

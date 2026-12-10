@@ -83,7 +83,7 @@ export default function Layout() {
                 Brainfish
               </a>
             </p>
-            <ul className="flex flex-wrap gap-x-5 gap-y-2">
+            <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
               <li>
                 <NavLink to="/how-it-works" className="hover:text-ink">
                   How it works
@@ -104,10 +104,10 @@ export default function Layout() {
                   brainfish.ai
                 </a>
               </li>
+              <li>
+                <SlackButton />
+              </li>
             </ul>
-          </div>
-          <div className="border-t border-line pt-4">
-            <SlackButton className="scale-90 origin-left" />
           </div>
         </div>
       </footer>

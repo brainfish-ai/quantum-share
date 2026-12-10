@@ -48,7 +48,7 @@ function SlackPromo() {
             Use <code className="rounded bg-surface px-1.5 py-0.5 text-xs font-mono">/qshare</code> to encrypt and share directly from your workspace.
           </p>
         </div>
-        <SlackButton />
+        <SlackButton className="w-full sm:w-auto justify-center" />
       </div>
     </Card>
   );

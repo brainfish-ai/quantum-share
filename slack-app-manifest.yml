@@ -10,7 +10,7 @@
 
 display_information:
   name: Quantum Share by Brainfish
-  description: Share secrets securely. Links open once and the server never sees plaintext or keys.
+  description: Share secrets securely. Secrets are encrypted in your browser. Links open once.
   background_color: "#1a1a1a"
   long_description: >
     Quantum Share lets you share passwords, API keys, and files as one-time links. 
@@ -31,9 +31,9 @@ display_information:
     
     Security:
     
-    The server and Slack never see plaintext or encryption keys. Links open once. 
-    Secrets expire in 1 hour to 1 week. What Slack can see: the link it posts and 
-    metadata (who shared with whom, when), but never the secret itself.
+    Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. 
+    Links you post through Slack pass through Slack and our server in transit. 
+    Secrets expire in 1 hour to 1 week.
     
     
     Learn more at https://share.brainfish.ai/security
