@@ -704,6 +704,24 @@ mod tests {
     }
 
     #[test]
+    fn test_slack_post_message_disables_unfurl() {
+        // Verify that SlackPostMessageRequest includes unfurl_links: false and unfurl_media: false
+        // This prevents Slack from unfurling (previewing) the posted secret links
+        use serde_json::json;
+
+        let req = crate::slack_routes::SlackPostMessageRequest {
+            channel: "C123".to_string(),
+            text: "https://share.example.com/s/abc#key".to_string(),
+            unfurl_links: false,
+            unfurl_media: false,
+        };
+
+        let serialized = serde_json::to_value(&req).unwrap();
+        assert_eq!(serialized["unfurl_links"], json!(false));
+        assert_eq!(serialized["unfurl_media"], json!(false));
+    }
+
+    #[test]
     fn test_slack_install_page_passes_production_csp() {
         // This test documents that the /slack install page complies with production CSP:
         // - style-src 'self': no inline <style> blocks, no style= attributes

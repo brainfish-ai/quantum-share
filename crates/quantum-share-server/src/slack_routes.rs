@@ -407,9 +407,11 @@ pub struct PostToSlackRequest {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Serialize)]
-struct SlackPostMessageRequest {
-    channel: String,
-    text: String,
+pub(crate) struct SlackPostMessageRequest {
+    pub(crate) channel: String,
+    pub(crate) text: String,
+    pub(crate) unfurl_links: bool,
+    pub(crate) unfurl_media: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -442,6 +444,9 @@ pub struct VerifiedSlackContext {
 }
 
 /// Shared logic for posting to Slack - returns verified context for caller to complete
+///
+/// SECURITY: This function never logs the token, link, or any URL parts including fragments.
+/// Errors log only generic codes.
 pub async fn post_to_slack_shared<B: SlackBackend>(
     state: SlackState<B>,
     payload: PostToSlackRequest,
@@ -555,6 +560,8 @@ async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> 
         .json(&SlackPostMessageRequest {
             channel: channel.to_string(),
             text: text.to_string(),
+            unfurl_links: false,
+            unfurl_media: false,
         })
         .send()
         .await

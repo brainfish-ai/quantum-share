@@ -11,6 +11,9 @@ use worker::{Fetch, HttpRequest, Response};
 use crate::backend::WorkerBackend;
 
 /// Handle POST /slack/post directly (bypasses axum routing for Worker wasm32 compatibility)
+///
+/// SECURITY: This handler never logs the request body, link, or any part of the URL including
+/// the fragment. Errors log only generic codes without exposing user data.
 pub async fn handle_post_to_slack(
     req: HttpRequest,
     state: SlackState<WorkerBackend>,
@@ -37,7 +40,8 @@ pub async fn handle_post_to_slack(
                 match open_dm_worker(&ctx.bot_token, &ctx.user_id).await {
                     Ok(ch) => ch,
                     Err(e) => {
-                        warn!(error = ?e, "open DM failed");
+                        // Log error type only, never the link or user data
+                        warn!("open DM failed: error code");
                         let status = match e {
                             ApiError::Forbidden(_, _) => 403,
                             ApiError::NotFound => 404,
@@ -51,7 +55,8 @@ pub async fn handle_post_to_slack(
             match post_message_worker(&ctx.bot_token, &channel, &ctx.link).await {
                 Ok(()) => Response::ok(""),
                 Err(e) => {
-                    warn!(error = ?e, "post message failed");
+                    // Log error type only, never the link
+                    warn!("post message failed: error code");
                     let status = match e {
                         ApiError::Forbidden(_, _) => 403,
                         ApiError::NotFound => 404,
@@ -62,7 +67,8 @@ pub async fn handle_post_to_slack(
             }
         }
         Err(e) => {
-            warn!(error = ?e, "post to slack failed");
+            // Log error type only, never the token or link
+            warn!("post to slack failed: error code");
             let status = match e {
                 ApiError::Forbidden(_, _) => 403,
                 ApiError::NotFound => 404,
@@ -96,28 +102,29 @@ async fn open_dm_worker(bot_token: &str, user_id: &str) -> Result<String, ApiErr
     let req = worker::Request::new_with_init(url, &init)
         .map_err(|e| ApiError::internal(format!("request create: {e}")))?;
 
-    let mut response = Fetch::Request(req).send().await.map_err(|e| {
-        warn!(error = ?e, "Slack API error");
+    let mut response = Fetch::Request(req).send().await.map_err(|_e| {
+        // Generic error only, never log user_id
+        warn!("Slack API error: conversations.open");
         ApiError::Unavailable("slack_error", "failed to contact Slack".into())
     })?;
 
-    let body_bytes = response.bytes().await.map_err(|e| {
-        warn!(error = ?e, "failed to read Slack response");
+    let body_bytes = response.bytes().await.map_err(|_e| {
+        warn!("failed to read Slack response: conversations.open");
         ApiError::Unavailable("slack_error", "invalid response from Slack".into())
     })?;
 
-    let data: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|e| {
-        warn!(error = ?e, "failed to parse Slack response");
+    let data: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|_e| {
+        warn!("failed to parse Slack response: conversations.open");
         ApiError::Unavailable("slack_error", "invalid response from Slack".into())
     })?;
 
     if !data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let error = data
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        warn!(error = %error, "Slack API error");
-        return Err(ApiError::Unavailable("slack_error", error.to_string()));
+        // Log generic error only
+        warn!("Slack API error: conversations.open failed");
+        return Err(ApiError::Unavailable(
+            "slack_error",
+            "conversations.open failed".to_string(),
+        ));
     }
 
     let channel_id = data
@@ -146,6 +153,8 @@ async fn post_message_worker(bot_token: &str, channel: &str, text: &str) -> Resu
     let body_json = serde_json::json!({
         "channel": channel,
         "text": text,
+        "unfurl_links": false,
+        "unfurl_media": false,
     });
     let body = worker::js_sys::Uint8Array::from(body_json.to_string().as_bytes());
     init.with_body(Some(body.into()));
@@ -154,28 +163,29 @@ async fn post_message_worker(bot_token: &str, channel: &str, text: &str) -> Resu
     let req = worker::Request::new_with_init(url, &init)
         .map_err(|e| ApiError::internal(format!("request create: {e}")))?;
 
-    let mut response = Fetch::Request(req).send().await.map_err(|e| {
-        warn!(error = ?e, "Slack API error");
+    let mut response = Fetch::Request(req).send().await.map_err(|_e| {
+        // Generic error only, never log the message text (link)
+        warn!("Slack API error: chat.postMessage");
         ApiError::Unavailable("slack_error", "failed to contact Slack".into())
     })?;
 
-    let body_bytes = response.bytes().await.map_err(|e| {
-        warn!(error = ?e, "failed to read Slack response");
+    let body_bytes = response.bytes().await.map_err(|_e| {
+        warn!("failed to read Slack response: chat.postMessage");
         ApiError::Unavailable("slack_error", "invalid response from Slack".into())
     })?;
 
-    let data: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|e| {
-        warn!(error = ?e, "failed to parse Slack response");
+    let data: serde_json::Value = serde_json::from_slice(&body_bytes).map_err(|_e| {
+        warn!("failed to parse Slack response: chat.postMessage");
         ApiError::Unavailable("slack_error", "invalid response from Slack".into())
     })?;
 
     if !data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        let error = data
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        warn!(error = %error, "Slack API error");
-        return Err(ApiError::Unavailable("slack_error", error.to_string()));
+        // Log generic error only, never the channel or message
+        warn!("Slack API error: chat.postMessage failed");
+        return Err(ApiError::Unavailable(
+            "slack_error",
+            "chat.postMessage failed".to_string(),
+        ));
     }
 
     Ok(())
