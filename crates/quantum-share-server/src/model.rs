@@ -47,6 +47,8 @@ pub struct SecretStatus {
     pub one_time: bool,
     pub is_file: bool,
     pub expires_at: i64,
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 impl From<&SecretMetadata> for SecretStatus {
@@ -57,6 +59,7 @@ impl From<&SecretMetadata> for SecretStatus {
             one_time: m.one_time,
             is_file: m.is_file,
             expires_at: m.expires_at,
+            requires_human_check: m.requires_human_check,
         }
     }
 }

@@ -696,29 +696,29 @@ async fn slack_secrets_require_turnstile() {
     let app = router(MemoryBackend::default(), Config::default());
 
     // Create a secret marked as slack_post_intended
-    let mut s = new_secret(serde_json::json!({"slack_post_intended": true}));
+    let s = new_secret(serde_json::json!({"slack_post_intended": true}));
     let (status, created_val) = call(&app, "POST", "/api/secrets", Some(s.body.clone())).await;
     assert_eq!(status, StatusCode::CREATED);
     let created: CreateSecretResponse = serde_json::from_value(created_val).unwrap();
 
     // Verify metadata shows requires_human_check
-    let (status, meta_val) = call(
+    let headers = &[("authorization", s.auth.as_str())];
+    let (status, status_val) = call_with(
         &app,
         "GET",
-        &format!("/api/secrets/{}/meta", created.id),
+        &format!("/api/secrets/{}", created.id),
         None,
+        headers,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let meta: SecretMetadata = serde_json::from_value(meta_val).unwrap();
+    let status: SecretStatus = serde_json::from_value(status_val).unwrap();
     assert!(
-        meta.requires_human_check,
+        status.requires_human_check,
         "Slack secrets should require human check"
     );
 
     // Try to open without Turnstile token - should fail
-    let auth_header = format!("Bearer {}", s.auth);
-    let headers = &[("authorization", auth_header.as_str())];
     let (status, body) = call_with(
         &app,
         "POST",
@@ -742,7 +742,7 @@ async fn slack_secrets_require_turnstile() {
     let (status, _) = call_with(
         &app,
         "GET",
-        &format!("/api/secrets/{}/meta", created.id),
+        &format!("/api/secrets/{}", created.id),
         None,
         headers,
     )
@@ -764,21 +764,20 @@ async fn non_slack_secrets_dont_require_turnstile() {
     assert_eq!(status, StatusCode::CREATED);
     let created: CreateSecretResponse = serde_json::from_value(created_val).unwrap();
 
-    // Verify metadata shows requires_human_check = false
-    let auth_header = format!("Bearer {}", s.auth);
-    let headers = &[("authorization", auth_header.as_str())];
-    let (status, meta_val) = call_with(
+    // Verify status shows requires_human_check = false
+    let headers = &[("authorization", s.auth.as_str())];
+    let (status, status_val) = call_with(
         &app,
         "GET",
-        &format!("/api/secrets/{}/meta", created.id),
+        &format!("/api/secrets/{}", created.id),
         None,
         headers,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let meta: SecretMetadata = serde_json::from_value(meta_val).unwrap();
+    let status: SecretStatus = serde_json::from_value(status_val).unwrap();
     assert!(
-        !meta.requires_human_check,
+        !status.requires_human_check,
         "Non-Slack secrets should not require human check"
     );
 

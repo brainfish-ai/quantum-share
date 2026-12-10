@@ -479,6 +479,12 @@ async fn open_secret<B: Backend>(
 
     // Secrets created via Slack require Turnstile verification to prevent automated unfurling
     if meta.requires_human_check {
+        if st.config.turnstile.is_none() {
+            return Err(ApiError::Forbidden(
+                "turnstile_required",
+                "this secret requires human verification, but Turnstile is not configured".into(),
+            ));
+        }
         let ip = client_ip(&st.config, &headers, addr.as_deref());
         verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
     }
