@@ -40,34 +40,20 @@ test.describe('Slack request flow with hooks', () => {
     await expect(page.getByTestId('secret-text')).toHaveText(secretText);
   });
 
-  // Note: The following tests are skipped because they require features not yet implemented:
-  // - /expired page UI
-  // - Redis backend token replay detection
-  // - Proper slack_token handling in self-hosted
-  //
-  // These tests document the expected behavior but are commented out until implementation is complete.
-  
-  /*
-  test.skip('expired slack token redirects to /expired', async ({ page }) => {
-    // This test requires:
-    // 1. /expired page to exist (web/app/expired/page.tsx)
-    // 2. Backend to properly reject expired/invalid tokens
-    // 3. 403 errors to redirect to /expired
-    await page.goto('/request?slack_token=invalid_expired_token');
-    // ... test body ...
-  });
-
-  test.skip('expired link page shows correct messages', async ({ page }) => {
-    // This test requires /expired page UI implementation
+  test('expired link page shows correct messages', async ({ page }) => {
+    // Test "invalid" reason
     await page.goto('/expired?reason=invalid');
-    // ... test body ...
+    await expect(page.getByRole('heading', { name: 'Invalid link' })).toBeVisible();
+    await expect(page.locator('text=This link is invalid or has been revoked')).toBeVisible();
+    
+    // Test "used" reason
+    await page.goto('/expired?reason=used');
+    await expect(page.getByRole('heading', { name: 'Link already used' })).toBeVisible();
+    await expect(page.locator('text=This link has already been used')).toBeVisible();
+    
+    // Test "expired" reason
+    await page.goto('/expired?reason=expired');
+    await expect(page.getByRole('heading', { name: 'Link expired' })).toBeVisible();
+    await expect(page.locator('text=This link has expired')).toBeVisible();
   });
-
-  test.skip('replay token is rejected', async ({ page }) => {
-    // This test requires Redis backend to implement mark_context_token_used
-    // using SET NX EX for atomic single-use check
-    const fakeToken = 'test_token_12345';
-    // ... test body ...
-  });
-  */
 });
