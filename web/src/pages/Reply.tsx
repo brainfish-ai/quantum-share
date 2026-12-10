@@ -149,6 +149,10 @@ function ReplyForm({
       await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile }, headers);
       onSent();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        window.location.href = '/expired?reason=invalid';
+        return;
+      }
       setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });
     } finally {
       setBusy(false);

@@ -149,6 +149,10 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
       await addRequest(stored);
       onCreated(stored);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        window.location.href = '/expired?reason=invalid';
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
     } finally {
       setBusy(false);
@@ -553,6 +557,10 @@ export function RequestDetailPage() {
       await finishRequest(stored.id);
       setOpened(reply.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        window.location.href = '/expired?reason=invalid';
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
     } finally {
       setBusy(false);
