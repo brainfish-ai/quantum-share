@@ -10,7 +10,7 @@ mod slack_backend;
 mod slack_oauth;
 mod slack_post;
 
-pub use objects::{RequestObject, SecretObject};
+pub use objects::{RequestObject, SecretObject, SlackFlowsObject};
 
 use axum::{
     http::{header, HeaderName, HeaderValue, Response, StatusCode},
