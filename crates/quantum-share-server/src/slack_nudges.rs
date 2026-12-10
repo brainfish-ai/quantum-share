@@ -3,16 +3,18 @@
 //! Sends reminder DMs when recipients haven't clicked "Receive" or opened secrets.
 //! Runs on Cron Trigger (Worker) or tokio interval (self-hosted).
 
-use crate::{
-    backend::Backend,
-    error::ApiError,
-    slack::{router_support::SlackBackend, sign_request_flow_token, RequestTokenPurpose},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::error::ApiError;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::slack::{sign_request_flow_token, RequestTokenPurpose};
+use crate::{backend::Backend, slack::router_support::SlackBackend};
+#[cfg(not(target_arch = "wasm32"))]
 use serde::Serialize;
 use tracing::{debug, warn};
 
 pub use crate::backend::Result;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize)]
 struct NudgeMessage {
     channel: String,
@@ -22,6 +24,7 @@ struct NudgeMessage {
     unfurl_media: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(serde::Deserialize)]
 struct NudgeResponse {
     ok: bool,
@@ -136,6 +139,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
         }
 
         // Get workspace install
+        #[cfg(not(target_arch = "wasm32"))]
         let install = match backend.get_workspace_install(&flow.team_id).await {
             Ok(Some(i)) => i,
             Ok(None) => {
@@ -150,8 +154,11 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        let _install = backend.get_workspace_install(&flow.team_id).await;
 
         // Decrypt bot token
+        #[cfg(not(target_arch = "wasm32"))]
         let bot_token = match crate::slack::decrypt_token(
             &install.encrypted_bot_token,
             &flow.team_id,
@@ -163,6 +170,8 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        let _bot_token = ();
 
         // Send nudge based on state
         #[cfg(not(target_arch = "wasm32"))]

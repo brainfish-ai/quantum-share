@@ -7,8 +7,8 @@ use axum::{
     response::Response,
 };
 use bytes::Bytes;
-use fred::prelude::*;
-use futures::stream::TryStreamExt;
+use fred::{prelude::*, types::scan::Scanner};
+use futures_util::stream::TryStreamExt;
 use quantum_share_core::types::SecretMetadata;
 use quantum_share_server::{
     backend::{
@@ -315,7 +315,8 @@ impl Backend for RedisBackend {
             }
         }
         let ttl = flow.expires_at - now();
-        self.redis
+        let _: () = self
+            .redis
             .set(
                 slack_flow_key(request_id),
                 serde_json::to_string(&flow)?,
@@ -334,7 +335,8 @@ impl Backend for RedisBackend {
         };
         flow.nudged = true;
         let ttl = flow.expires_at - now();
-        self.redis
+        let _: () = self
+            .redis
             .set(
                 slack_flow_key(request_id),
                 serde_json::to_string(&flow)?,
@@ -355,18 +357,21 @@ impl Backend for RedisBackend {
         // Redis doesn't have native secondary index queries, so we scan keys
         // In production, this would be better with a proper index (e.g., via Redis Search)
         // For now, we scan slack:flow:* keys and filter in memory
-        let mut scan_stream = self.redis.scan("slack:flow:*", Some(100), None);
+        let mut scan_stream = self.redis.next().scan("slack:flow:*", Some(100), None);
         let mut flows = Vec::new();
         while let Some(mut page) = scan_stream.try_next().await.map_err(storage)? {
             if let Some(keys) = page.take_results() {
-                let key_strings: Vec<String> =
-                    keys.into_iter().map(|k| k.as_str().to_string()).collect();
+                let key_strings: Vec<String> = keys
+                    .into_iter()
+                    .filter_map(|k| k.as_str().map(|s| s.to_string()))
+                    .collect();
                 if key_strings.is_empty() {
                     continue;
                 }
                 let jsons: Vec<Option<String>> =
                     self.redis.mget(key_strings).await.map_err(storage)?;
                 for json in jsons.into_iter().flatten() {
+                    let json: String = json;
                     if let Ok(flow) =
                         serde_json::from_str::<quantum_share_core::types::SlackRequestFlow>(&json)
                     {
@@ -420,22 +425,29 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
     ) -> quantum_share_server::backend::Result<()> {
         Ok(())
     }
-    
+
     async fn get_workspace_install(
         &self,
         _team_id: &str,
-    ) -> quantum_share_server::backend::Result<Option<quantum_share_server::slack::WorkspaceInstall>> {
+    ) -> quantum_share_server::backend::Result<Option<quantum_share_server::slack::WorkspaceInstall>>
+    {
         Ok(None)
     }
-    
-    async fn delete_workspace_install(&self, _team_id: &str) -> quantum_share_server::backend::Result<()> {
+
+    async fn delete_workspace_install(
+        &self,
+        _team_id: &str,
+    ) -> quantum_share_server::backend::Result<()> {
         Ok(())
     }
-    
-    async fn mark_context_token_used(&self, _nonce: &str) -> quantum_share_server::backend::Result<bool> {
+
+    async fn mark_context_token_used(
+        &self,
+        _nonce: &str,
+    ) -> quantum_share_server::backend::Result<bool> {
         Ok(true)
     }
-    
+
     async fn put_oauth_state(
         &self,
         _state: &str,
@@ -443,8 +455,11 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
     ) -> quantum_share_server::backend::Result<()> {
         Ok(())
     }
-    
-    async fn verify_oauth_state(&self, _state: &str) -> quantum_share_server::backend::Result<bool> {
+
+    async fn verify_oauth_state(
+        &self,
+        _state: &str,
+    ) -> quantum_share_server::backend::Result<bool> {
         Ok(true)
     }
 }
@@ -512,7 +527,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         warn!("{warning}");
     }
 
-    let mut app = router(backend, config).layer(axum::middleware::from_fn(client_addr));
+    let mut app = router(backend, config, None).layer(axum::middleware::from_fn(client_addr));
 
     // Same-origin by default. Set CORS_ALLOW_ORIGIN only when the web app is served elsewhere.
     if let Ok(origin) = std::env::var("CORS_ALLOW_ORIGIN") {

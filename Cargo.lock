@@ -1601,6 +1601,7 @@ dependencies = [
  "axum",
  "bytes",
  "fred",
+ "futures-util",
  "quantum-share-core",
  "quantum-share-server",
  "reqwest 0.13.5",

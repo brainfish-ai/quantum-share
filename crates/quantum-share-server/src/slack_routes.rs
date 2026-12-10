@@ -301,25 +301,24 @@ pub async fn slash_command<B: Backend + SlackBackend>(
             crate::slack::RequestTokenPurpose::Receive,
             expiry_secs,
         )?;
-        let receive_url = format!(
-            "{}/request/receive?token={}",
-            state.public_url, receive_token
-        );
-
         // Send DM to recipient
-        let install = state
-            .backend
-            .get_workspace_install(&command.team_id)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-        let bot_token = crate::slack::decrypt_token(
-            &install.encrypted_bot_token,
-            &command.team_id,
-            &state.config.token_encryption_key,
-        )?;
-
         #[cfg(not(target_arch = "wasm32"))]
         {
+            let receive_url = format!(
+                "{}/request/receive?token={}",
+                state.public_url, receive_token
+            );
+            let install = state
+                .backend
+                .get_workspace_install(&command.team_id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            let bot_token = crate::slack::decrypt_token(
+                &install.encrypted_bot_token,
+                &command.team_id,
+                &state.config.token_encryption_key,
+            )?;
+
             let (dm_channel, dm_ts) = send_slack_dm(
                 &bot_token,
                 &recipient_user_id,

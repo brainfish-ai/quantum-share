@@ -131,8 +131,7 @@ fn is_private(path: &str) -> bool {
 }
 
 #[event(scheduled)]
-#[allow(unused_must_use)]
-pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) -> worker::Result<()> {
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     // Process Slack request flow nudges every 5 minutes
     let backend = WorkerBackend::new(env.clone());
 
@@ -140,7 +139,7 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
         Ok(c) => c,
         Err(e) => {
             console_error!("Failed to load Slack config: {:?}", e);
-            return Ok(());
+            return;
         }
     };
 
@@ -161,8 +160,6 @@ pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) 
             console_error!("Failed to process nudges: {:?}", e);
         }
     }
-
-    Ok(())
 }
 
 #[event(fetch)]
