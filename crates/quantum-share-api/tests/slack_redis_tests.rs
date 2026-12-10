@@ -41,22 +41,28 @@ fn test_slack_config() -> SlackConfig {
     }
 }
 
+/// A fresh id per call. Tests run in parallel against one shared Redis (and CI re-runs reuse it),
+/// so each test owns unique keys. Clearing shared fixed keys in a common setup lets one test
+/// delete another test's fixture mid-run.
+fn unique_id(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!(
+        "{prefix}_{}_{nanos}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 async fn setup_redis() -> Option<Pool> {
     let url = redis_url()?;
     let config = Config::from_url(&url).ok()?;
     let pool = Pool::new(config, None, None, None, 6).ok()?;
     pool.init().await.ok()?;
-    // Clear test keys
-    let _: Result<(), _> = pool
-        .del::<(), _>(vec![
-            "slack:workspace:T123",
-            "slack:nonce:test_nonce",
-            "slack:oauth:test_state",
-            "slack:flow:req123",
-            "slack:flow:req_concurrent",
-            "slack:flow:req_cas_concurrent",
-        ])
-        .await;
     Some(pool)
 }
 
@@ -66,19 +72,20 @@ async fn test_oauth_state_single_use() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
+    let state = unique_id("state");
     let backend = create_redis_backend(redis, 0, 0);
 
     // Store OAuth state
     backend
-        .put_oauth_state("test_state", OAUTH_STATE_TTL_SECS)
+        .put_oauth_state(&state, OAUTH_STATE_TTL_SECS)
         .await
         .unwrap();
 
     // First verification succeeds and consumes the state
-    assert!(backend.verify_oauth_state("test_state").await.unwrap());
+    assert!(backend.verify_oauth_state(&state).await.unwrap());
 
     // Second verification fails (single-use)
-    assert!(!backend.verify_oauth_state("test_state").await.unwrap());
+    assert!(!backend.verify_oauth_state(&state).await.unwrap());
 
     // Unknown state fails
     assert!(!backend.verify_oauth_state("unknown").await.unwrap());
@@ -90,13 +97,14 @@ async fn test_context_token_replay_rejected() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
+    let nonce = unique_id("nonce");
     let backend = create_redis_backend(redis, 0, 0);
 
     // First use succeeds
-    assert!(backend.mark_context_token_used("test_nonce").await.unwrap());
+    assert!(backend.mark_context_token_used(&nonce).await.unwrap());
 
     // Replay is rejected
-    assert!(!backend.mark_context_token_used("test_nonce").await.unwrap());
+    assert!(!backend.mark_context_token_used(&nonce).await.unwrap());
 }
 
 #[tokio::test]
@@ -109,7 +117,8 @@ async fn test_workspace_install_encrypted_roundtrip() {
     let config = test_slack_config();
 
     let bot_token = "xoxb-secret-bot-token-12345";
-    let team_id = "T123";
+    let team_id = unique_id("T");
+    let team_id = team_id.as_str();
     let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
 
     let install = WorkspaceInstall {
@@ -154,11 +163,12 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
+    let request_id = unique_id("req_cas");
     let backend = create_redis_backend(redis, 0, 0);
 
     // Create a flow
     let flow = SlackRequestFlow {
-        request_id: "req123".to_string(),
+        request_id: request_id.clone(),
         team_id: "T123".to_string(),
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
@@ -178,7 +188,7 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
     // Try to update with wrong expected state - should fail
     let updated = backend
         .update_slack_request_flow_state(
-            "req123",
+            &request_id,
             SlackRequestState::RecipientReady, // Wrong! Current is Created
             SlackRequestState::SecretReady,
             None,
@@ -190,7 +200,7 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
 
     // Verify state didn't change
     let retrieved = backend
-        .get_slack_request_flow("req123")
+        .get_slack_request_flow(&request_id)
         .await
         .unwrap()
         .unwrap();
@@ -199,7 +209,7 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
     // Now update with correct expected state - should succeed
     let updated = backend
         .update_slack_request_flow_state(
-            "req123",
+            &request_id,
             SlackRequestState::Created, // Correct!
             SlackRequestState::RecipientReady,
             Some("D123".to_string()),
@@ -211,7 +221,7 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
 
     // Verify state changed
     let retrieved = backend
-        .get_slack_request_flow("req123")
+        .get_slack_request_flow(&request_id)
         .await
         .unwrap()
         .unwrap();
@@ -229,11 +239,12 @@ async fn test_concurrent_mark_nudged_exactly_one_succeeds() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
+    let request_id = unique_id("req_nudge");
     let backend = Arc::new(create_redis_backend(redis, 0, 0));
 
     // Create a flow
     let flow = SlackRequestFlow {
-        request_id: "req_concurrent".to_string(),
+        request_id: request_id.clone(),
         team_id: "T123".to_string(),
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
@@ -255,9 +266,10 @@ async fn test_concurrent_mark_nudged_exactly_one_succeeds() {
     // Spawn 20 concurrent attempts to mark as nudged
     for _ in 0..20 {
         let backend = backend.clone();
+        let request_id = request_id.clone();
         handles.push(tokio::spawn(async move {
             backend
-                .mark_slack_request_flow_nudged("req_concurrent")
+                .mark_slack_request_flow_nudged(&request_id)
                 .await
                 .unwrap()
         }));
@@ -277,7 +289,7 @@ async fn test_concurrent_mark_nudged_exactly_one_succeeds() {
 
     // Verify flow is now marked as nudged
     let retrieved = backend
-        .get_slack_request_flow("req_concurrent")
+        .get_slack_request_flow(&request_id)
         .await
         .unwrap()
         .unwrap();
@@ -290,11 +302,12 @@ async fn test_concurrent_update_flow_state_exactly_one_winner() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
+    let request_id = unique_id("req_update");
     let backend = Arc::new(create_redis_backend(redis, 0, 0));
 
     // Create a flow
     let flow = SlackRequestFlow {
-        request_id: "req_cas_concurrent".to_string(),
+        request_id: request_id.clone(),
         team_id: "T123".to_string(),
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
@@ -316,10 +329,11 @@ async fn test_concurrent_update_flow_state_exactly_one_winner() {
     // Spawn 20 concurrent attempts to update from Created to RecipientReady
     for i in 0..20 {
         let backend = backend.clone();
+        let request_id = request_id.clone();
         handles.push(tokio::spawn(async move {
             backend
                 .update_slack_request_flow_state(
-                    "req_cas_concurrent",
+                    &request_id,
                     SlackRequestState::Created,
                     SlackRequestState::RecipientReady,
                     Some(format!("D{}", i)),
@@ -344,7 +358,7 @@ async fn test_concurrent_update_flow_state_exactly_one_winner() {
 
     // Verify flow state changed
     let retrieved = backend
-        .get_slack_request_flow("req_cas_concurrent")
+        .get_slack_request_flow(&request_id)
         .await
         .unwrap()
         .unwrap();
