@@ -767,7 +767,12 @@ async fn open_dm(bot_token: &str, user_id: &str, api_base_url: &str) -> Result<S
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn post_message(bot_token: &str, channel: &str, text: &str, api_base_url: &str) -> Result<()> {
+async fn post_message(
+    bot_token: &str,
+    channel: &str,
+    text: &str,
+    api_base_url: &str,
+) -> Result<()> {
     let client = reqwest::Client::new();
     let response: SlackPostMessageResponse = client
         .post(format!("{}/chat.postMessage", api_base_url))

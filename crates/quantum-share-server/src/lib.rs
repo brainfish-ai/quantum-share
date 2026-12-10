@@ -682,8 +682,7 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
 
     // Update flow state if Slack token was present
     if let Some(flow_token) = slack_flow_token {
-        if st.slack_config.is_some() {
-
+        if let Some(slack_cfg) = &st.slack_config {
             // Update flow state: Created -> RecipientReady
             let updated = st
                 .backend

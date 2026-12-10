@@ -420,8 +420,12 @@ mod request_flow_tests {
             recipient_slack_user_id: recipient_id.to_string(),
             state: SlackRequestState::Created,
             created_at: backend.now(),
-            dm_channel: None,
-            dm_ts: None,
+            expires_at: backend.now() + 3600,
+            recipient_dm_channel: None,
+            recipient_dm_ts: None,
+            sender_dm_channel: None,
+            sender_dm_ts: None,
+            nudge_due_at: None,
         };
         backend.put_slack_request_flow(&flow).await.unwrap();
 
