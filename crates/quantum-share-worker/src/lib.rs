@@ -220,9 +220,14 @@ async fn fetch(
             return Ok(secure(res.into(), &config, &path));
         }
 
+        // Try to load Slack config for hooks in the main router
+        let slack_config_opt = slack_config_from_env(&env).ok();
+        
         let mut app = if is_slack(&path) {
             // Build Slack-specific router
-            let slack_config = slack_config_from_env(&env)?;
+            let slack_config = slack_config_opt.clone().ok_or_else(|| {
+                worker::Error::RustError("Slack config required for /slack routes".to_string())
+            })?;
             let public_url = config
                 .public_url
                 .clone()
@@ -245,7 +250,7 @@ async fn fetch(
                 .route("/slack/request/open", get(slack_routes::open_request))
                 .with_state(state)
         } else {
-            router(backend, config.clone())
+            router(backend, config.clone(), slack_config_opt)
         };
         let res = app.call(req).await?;
         return Ok(secure(res, &config, &path));
