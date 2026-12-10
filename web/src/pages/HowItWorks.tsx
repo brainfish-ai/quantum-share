@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { CodeBlock } from '../components/CodeBlock';
 import { IsoScene } from '../components/IsoScene';
+import { SlackButton } from '../components/SlackButton';
 import { Card, PageHead } from '../components/ui';
 import { serverConfig } from '../lib/config';
 
@@ -238,6 +239,22 @@ export default function HowItWorksPage() {
             language="json"
             code={mcpConfig(serverUrl)}
           />
+        </Section>
+
+        <Section title="Slack">
+          <p>
+            Add Quantum Share to your Slack workspace to share secrets directly from Slack. Use <code className="font-mono">/qshare</code> to
+            encrypt a secret or <code className="font-mono">/qshare request @user</code> to ask for one with post-quantum encryption.
+            Your browser still encrypts before upload, so the server never sees plaintext or keys.
+          </p>
+          <p>
+            When you post a link through Slack, the complete URL (including the key fragment after #) passes through
+            the server in transit, so the posted link can be decrypted. Quantum Share stores only ciphertext at rest,
+            and the link opens once.
+          </p>
+          <div className="mt-4">
+            <SlackButton />
+          </div>
         </Section>
 
         <p className="border-t border-line pt-6 text-sm text-ink-subtle">

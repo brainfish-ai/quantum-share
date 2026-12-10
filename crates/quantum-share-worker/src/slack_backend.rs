@@ -120,4 +120,57 @@ impl SlackBackend for WorkerBackend {
             Ok(true)
         })
     }
+
+    fn put_oauth_state(
+        &self,
+        state: &str,
+        ttl_secs: i64,
+    ) -> impl std::future::Future<Output = Result<()>> + Send {
+        let env = self.env.clone();
+        let state = state.to_string();
+        worker::send::SendFuture::new(async move {
+            let kv = get_kv(&env, TOKEN_NONCE_KV)?;
+            let key = format!("oauth:{}", state);
+
+            kv.put(&key, "pending")
+                .map_err(|e| ApiError::storage(format!("KV put oauth: {e}")))?
+                .expiration_ttl(ttl_secs as u64)
+                .execute()
+                .await
+                .map_err(|e| ApiError::storage(format!("KV put oauth execute: {e}")))?;
+
+            Ok(())
+        })
+    }
+
+    fn verify_oauth_state(
+        &self,
+        state: &str,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send {
+        let env = self.env.clone();
+        let state = state.to_string();
+        worker::send::SendFuture::new(async move {
+            let kv = get_kv(&env, TOKEN_NONCE_KV)?;
+            let key = format!("oauth:{}", state);
+
+            // Check if exists
+            let exists = kv
+                .get(&key)
+                .text()
+                .await
+                .map_err(|e| ApiError::storage(format!("KV get oauth: {e}")))?
+                .is_some();
+
+            if !exists {
+                return Ok(false);
+            }
+
+            // Delete it (single-use)
+            kv.delete(&key)
+                .await
+                .map_err(|e| ApiError::storage(format!("KV delete oauth: {e}")))?;
+
+            Ok(true)
+        })
+    }
 }

@@ -9,7 +9,7 @@
 # 3. For self-hosting, replace share.brainfish.ai with your domain throughout
 
 display_information:
-  name: Quantum Share
+  name: Quantum Share by Brainfish
   description: Share secrets securely. Links open once and the server never sees plaintext or keys.
   background_color: "#1a1a1a"
   long_description: >

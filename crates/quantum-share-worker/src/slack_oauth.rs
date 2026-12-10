@@ -73,6 +73,14 @@ async fn oauth_callback_inner<B>(state: SlackState<B>, params: OAuthCallback) ->
 where
     B: SlackBackend,
 {
+    // Verify and consume OAuth state (CSRF protection)
+    if !state.backend.verify_oauth_state(&params.state).await? {
+        return Err(ApiError::BadRequest(
+            "invalid_state",
+            "OAuth state parameter is missing, invalid, or already used".into(),
+        ));
+    }
+
     // Exchange code for access token using Worker's Fetch API
     let form_data = format!(
         "client_id={}&client_secret={}&code={}",

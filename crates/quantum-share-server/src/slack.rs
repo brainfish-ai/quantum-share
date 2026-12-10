@@ -27,6 +27,8 @@ const SIGNATURE_VERSION: &str = "v0";
 const MAX_TIMESTAMP_AGE_SECS: i64 = 300;
 /// Context tokens expire after 5 minutes
 const CONTEXT_TOKEN_TTL_SECS: i64 = 300;
+/// OAuth state tokens expire after 10 minutes
+pub const OAUTH_STATE_TTL_SECS: i64 = 600;
 
 /// Configuration for the Slack app
 #[derive(Debug, Clone)]
@@ -315,6 +317,11 @@ pub fn create_context_token(
     Ok(format!("{}.{}", encoded, signature))
 }
 
+/// Generates a random OAuth state parameter
+pub fn generate_oauth_state() -> Result<String> {
+    Ok(quantum_share_core::utils::generate_id()?)
+}
+
 /// Verifies and decodes a context token
 pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<ContextToken> {
     let parts: Vec<&str> = token.split('.').collect();
@@ -414,6 +421,13 @@ pub mod router_support {
         /// Mark a context token as used (single-use check)
         fn mark_context_token_used(&self, nonce: &str)
             -> impl Future<Output = Result<bool>> + Send;
+
+        /// Store OAuth state parameter with TTL (for CSRF protection)
+        fn put_oauth_state(&self, state: &str, ttl_secs: i64)
+            -> impl Future<Output = Result<()>> + Send;
+
+        /// Verify and consume OAuth state (single-use)
+        fn verify_oauth_state(&self, state: &str) -> impl Future<Output = Result<bool>> + Send;
     }
 }
 

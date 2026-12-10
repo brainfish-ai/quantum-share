@@ -294,4 +294,151 @@ mod tests {
         assert_eq!(req.token, "abc123");
         assert_eq!(req.link, "https://share.example.com/s/xyz#key");
     }
+
+    #[tokio::test]
+    async fn test_oauth_state_generation_and_storage() {
+        use crate::slack::generate_oauth_state;
+        use crate::slack::router_support::SlackBackend;
+        use std::sync::Arc;
+
+        // Create a test backend
+        struct TestBackend {
+            states: Arc<tokio::sync::Mutex<std::collections::HashMap<String, bool>>>,
+        }
+
+        impl Clone for TestBackend {
+            fn clone(&self) -> Self {
+                Self {
+                    states: self.states.clone(),
+                }
+            }
+        }
+
+        impl SlackBackend for TestBackend {
+            async fn put_workspace_install(
+                &self,
+                _install: &crate::slack::WorkspaceInstall,
+            ) -> crate::backend::Result<()> {
+                Ok(())
+            }
+
+            async fn get_workspace_install(
+                &self,
+                _team_id: &str,
+            ) -> crate::backend::Result<Option<crate::slack::WorkspaceInstall>> {
+                Ok(None)
+            }
+
+            async fn delete_workspace_install(
+                &self,
+                _team_id: &str,
+            ) -> crate::backend::Result<()> {
+                Ok(())
+            }
+
+            async fn mark_context_token_used(&self, _nonce: &str) -> crate::backend::Result<bool> {
+                Ok(true)
+            }
+
+            async fn put_oauth_state(
+                &self,
+                state: &str,
+                _ttl_secs: i64,
+            ) -> crate::backend::Result<()> {
+                self.states.lock().await.insert(state.to_string(), true);
+                Ok(())
+            }
+
+            async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
+                Ok(self.states.lock().await.remove(state).is_some())
+            }
+        }
+
+        let backend = TestBackend {
+            states: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        };
+
+        // Generate state
+        let state1 = generate_oauth_state().unwrap();
+        let state2 = generate_oauth_state().unwrap();
+
+        // States should be different
+        assert_ne!(state1, state2);
+        assert!(!state1.is_empty());
+
+        // Store state
+        backend.put_oauth_state(&state1, 600).await.unwrap();
+
+        // Verify should succeed once
+        assert!(backend.verify_oauth_state(&state1).await.unwrap());
+
+        // Second verification should fail (single-use)
+        assert!(!backend.verify_oauth_state(&state1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_oauth_state_missing() {
+        use crate::slack::router_support::SlackBackend;
+        use std::sync::Arc;
+
+        // Create a test backend
+        struct TestBackend {
+            states: Arc<tokio::sync::Mutex<std::collections::HashMap<String, bool>>>,
+        }
+
+        impl Clone for TestBackend {
+            fn clone(&self) -> Self {
+                Self {
+                    states: self.states.clone(),
+                }
+            }
+        }
+
+        impl SlackBackend for TestBackend {
+            async fn put_workspace_install(
+                &self,
+                _install: &crate::slack::WorkspaceInstall,
+            ) -> crate::backend::Result<()> {
+                Ok(())
+            }
+
+            async fn get_workspace_install(
+                &self,
+                _team_id: &str,
+            ) -> crate::backend::Result<Option<crate::slack::WorkspaceInstall>> {
+                Ok(None)
+            }
+
+            async fn delete_workspace_install(
+                &self,
+                _team_id: &str,
+            ) -> crate::backend::Result<()> {
+                Ok(())
+            }
+
+            async fn mark_context_token_used(&self, _nonce: &str) -> crate::backend::Result<bool> {
+                Ok(true)
+            }
+
+            async fn put_oauth_state(
+                &self,
+                state: &str,
+                _ttl_secs: i64,
+            ) -> crate::backend::Result<()> {
+                self.states.lock().await.insert(state.to_string(), true);
+                Ok(())
+            }
+
+            async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
+                Ok(self.states.lock().await.remove(state).is_some())
+            }
+        }
+
+        let backend = TestBackend {
+            states: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+        };
+
+        // Try to verify a state that was never stored
+        assert!(!backend.verify_oauth_state("unknown-state").await.unwrap());
+    }
 }

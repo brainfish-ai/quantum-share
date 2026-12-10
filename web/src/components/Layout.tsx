@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigation, useRevalidator } from 'react-router';
 import type { PageMeta } from '../lib/site';
 import { Faq } from './Faq';
+import { SlackButton } from './SlackButton';
 
 const navLink = (isActive: boolean) =>
   `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
@@ -74,35 +75,40 @@ export default function Layout() {
       </main>
 
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-ink-subtle sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>
-            Made by{' '}
-            <a href="https://brainfish.ai" className="font-medium text-ink hover:underline" rel="noopener">
-              Brainfish
-            </a>
-          </p>
-          <ul className="flex flex-wrap gap-x-5 gap-y-2">
-            <li>
-              <NavLink to="/how-it-works" className="hover:text-ink">
-                How it works
-              </NavLink>
-            </li>
-            <li>
-              <NavLink to="/security" className="hover:text-ink">
-                Security
-              </NavLink>
-            </li>
-            <li>
-              <a href="https://github.com/brainfish-ai/quantum-share" className="hover:text-ink" rel="noopener">
-                Source code
+        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-ink-subtle sm:px-6">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <p>
+              Made by{' '}
+              <a href="https://brainfish.ai" className="font-medium text-ink hover:underline" rel="noopener">
+                Brainfish
               </a>
-            </li>
-            <li>
-              <a href="https://brainfish.ai" className="hover:text-ink" rel="noopener">
-                brainfish.ai
-              </a>
-            </li>
-          </ul>
+            </p>
+            <ul className="flex flex-wrap gap-x-5 gap-y-2">
+              <li>
+                <NavLink to="/how-it-works" className="hover:text-ink">
+                  How it works
+                </NavLink>
+              </li>
+              <li>
+                <NavLink to="/security" className="hover:text-ink">
+                  Security
+                </NavLink>
+              </li>
+              <li>
+                <a href="https://github.com/brainfish-ai/quantum-share" className="hover:text-ink" rel="noopener">
+                  Source code
+                </a>
+              </li>
+              <li>
+                <a href="https://brainfish.ai" className="hover:text-ink" rel="noopener">
+                  brainfish.ai
+                </a>
+              </li>
+            </ul>
+          </div>
+          <div className="border-t border-line pt-4">
+            <SlackButton className="scale-90 origin-left" />
+          </div>
         </div>
       </footer>
       <ScrollRestoration />

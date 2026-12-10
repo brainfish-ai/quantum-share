@@ -5,8 +5,9 @@
 use crate::{
     error::ApiError,
     slack::{
-        create_context_token, decrypt_token, help_text, router_support::SlackBackend,
-        verify_context_token, verify_slack_signature, CommandResponse, SlackConfig, SlashCommand,
+        create_context_token, decrypt_token, generate_oauth_state, help_text,
+        router_support::SlackBackend, verify_context_token, verify_slack_signature,
+        CommandResponse, SlackConfig, SlashCommand, OAUTH_STATE_TTL_SECS,
     },
 };
 use axum::{
@@ -61,60 +62,148 @@ fn verify_signature(config: &SlackConfig, headers: &HeaderMap, body: &[u8]) -> R
 }
 
 /// OAuth installation page
-pub async fn install_page() -> impl IntoResponse {
-    let html = r#"<!DOCTYPE html>
+pub async fn install_page<B: SlackBackend>(
+    State(state): State<SlackState<B>>,
+) -> Result<impl IntoResponse> {
+    // Generate OAuth state and store it
+    let state_param = generate_oauth_state()?;
+    state
+        .backend
+        .put_oauth_state(&state_param, OAUTH_STATE_TTL_SECS)
+        .await?;
+
+    // Build OAuth URL with proper parameters
+    let scopes = "commands,chat:write,chat:write.public,im:write,users:read";
+    let redirect_uri = format!("{}/slack/oauth/callback", state.public_url);
+    let oauth_url = format!(
+        "https://slack.com/oauth/v2/authorize?client_id={}&scope={}&redirect_uri={}&state={}",
+        urlencoding::encode(&state.config.client_id),
+        urlencoding::encode(scopes),
+        urlencoding::encode(&redirect_uri),
+        urlencoding::encode(&state_param)
+    );
+
+    // HTML-escape the OAuth URL for safe interpolation
+    let escaped_oauth_url = html_escape::encode_text(&oauth_url);
+
+    let html = format!(r##"<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Install Quantum Share for Slack</title>
+    <title>Add Quantum Share to Slack</title>
     <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
             max-width: 600px;
             margin: 80px auto;
             padding: 0 20px;
             line-height: 1.6;
-        }
-        h1 { font-size: 2em; margin-bottom: 0.5em; }
-        p { margin-bottom: 1em; color: #333; }
-        .btn {
-            display: inline-block;
-            background: #611f69;
+            color: #171717;
+        }}
+        .header {{
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 32px;
+        }}
+        .logo {{
+            width: 48px;
+            height: 48px;
+        }}
+        h1 {{
+            font-size: 1.75em;
+            margin: 0;
+            font-weight: 600;
+        }}
+        .brand {{
+            color: #A3E635;
+        }}
+        p {{
+            margin-bottom: 1em;
+            color: #525252;
+        }}
+        .slack-btn {{
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: #4A154B;
             color: white;
             padding: 12px 24px;
             text-decoration: none;
             border-radius: 4px;
             font-weight: 600;
-            margin-top: 20px;
-        }
-        .btn:hover { background: #4a154b; }
-        .security-note {
+            margin: 24px 0;
+            transition: background 0.2s;
+        }}
+        .slack-btn:hover {{
+            background: #611f69;
+        }}
+        .slack-logo {{
+            width: 20px;
+            height: 20px;
+        }}
+        .security-note {{
             margin-top: 40px;
             padding: 16px;
-            background: #f8f8f8;
-            border-left: 4px solid #611f69;
+            background: #f5f5f5;
+            border-left: 4px solid #A3E635;
             font-size: 0.9em;
-        }
+        }}
+        .security-note strong {{
+            color: #171717;
+        }}
+        a {{
+            color: #A3E635;
+            text-decoration: none;
+        }}
+        a:hover {{
+            text-decoration: underline;
+        }}
     </style>
 </head>
 <body>
-    <h1>Add Quantum Share to Slack</h1>
-    <p>Share secrets securely with your team. The server never sees plaintext or encryption keys.</p>
+    <div class="header">
+        <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+            <polygon points="32,2.5 57.55,17.25 32,32 6.45,17.25" fill="#A3E635"/>
+            <polygon points="6.45,17.25 32,32 32,61.5 6.45,46.75" fill="#FFFFFF"/>
+            <polygon points="32,32 57.55,17.25 57.55,46.75 32,61.5" fill="#3F5304"/>
+            <path d="M6.45 39.38L32 54.13M12.84 50.44L12.84 20.94M6.45 32L32 46.75M19.23 54.13L19.23 24.63M6.45 24.63L32 39.38M25.61 57.81L25.61 28.31" stroke="#A3A3A3" stroke-width="0.8"/>
+            <path d="M32 54.13L57.55 39.38M38.39 57.81L38.39 28.31M32 46.75L57.55 32M44.77 54.13L44.77 24.63M32 39.38L57.55 24.63M51.16 50.44L51.16 20.94" stroke="#A3E635" stroke-width="0.8" stroke-opacity="0.55"/>
+            <ellipse cx="32" cy="17.25" rx="12.77" ry="7.38" stroke="#171717" stroke-width="1.7"/>
+            <ellipse cx="32" cy="17.25" rx="3.32" ry="1.92" fill="#171717"/>
+            <circle cx="41.79" cy="12.51" r="2.3" fill="#FFFFFF" stroke="#171717" stroke-width="1.36"/>
+            <path d="M32,2.5 L57.55,17.25 L57.55,46.75 L32,61.5 L6.45,46.75 L6.45,17.25Z M6.45,17.25 L32,32 L57.55,17.25 M32,32 L32,61.5" stroke="#171717" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        <h1>Quantum Share <span class="brand">by Brainfish</span></h1>
+    </div>
+    
+    <p>Add Quantum Share to your Slack workspace to share secrets securely:</p>
     <ul>
-        <li><strong>/qshare</strong> — Share a secret. Encryption happens in your browser.</li>
-        <li><strong>/qshare request @user</strong> — Request a secret with post-quantum encryption.</li>
+        <li>Secrets are encrypted in your browser</li>
+        <li>Quantum Share stores only ciphertext, and the link opens once</li>
+        <li>Links expire after use or timeout</li>
     </ul>
-    <p>Links open once and expire in 1 hour to 1 week.</p>
-    <a href="OAUTH_URL" class="btn">Add to Slack</a>
+    
+    <a href="{}" class="slack-btn">
+        <svg class="slack-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M6 15a2 2 0 0 1-2 2 2 2 0 0 1-2-2 2 2 0 0 1 2-2h2v2zm1 0a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-5z"/>
+            <path d="M9 6a2 2 0 0 1-2-2 2 2 0 0 1 2-2 2 2 0 0 1 2 2v2H9zm0 1a2 2 0 0 1 2 2 2 2 0 0 1-2 2H4a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5z"/>
+            <path d="M18 9a2 2 0 0 1 2-2 2 2 0 0 1 2 2 2 2 0 0 1-2 2h-2V9zm-1 0a2 2 0 0 1-2 2 2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5z"/>
+            <path d="M15 18a2 2 0 0 1 2 2 2 2 0 0 1-2 2 2 2 0 0 1-2-2v-2h2zm0-1a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-5z"/>
+        </svg>
+        Add to Slack
+    </a>
+    
     <div class="security-note">
-        <strong>What Slack can see:</strong> The link it posts and metadata (who shared with whom, when), but never the secret itself.
-        <a href="https://share.brainfish.ai/security">Learn more</a>
+        <strong>What Slack can see:</strong> When you post a link through Slack, the complete URL (including the key fragment after #) passes through the server in transit, so the posted link can be decrypted. Quantum Share stores only ciphertext at rest, and the link opens once.
+        <br><br>
+        Learn more: <a href="/security">/security</a>
     </div>
 </body>
-</html>"#;
+</html>"##, escaped_oauth_url);
 
-    ([("content-type", "text/html; charset=utf-8")], html)
+    Ok((StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html))
 }
 
 // OAuth callback handler is implemented per-backend (Worker vs self-hosted)
