@@ -320,7 +320,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (dm_channel, dm_ts) = post_dm_with_button(
+            let (dm_channel, dm_ts) = send_slack_dm(
                 &bot_token,
                 &recipient_user_id,
                 &format!(

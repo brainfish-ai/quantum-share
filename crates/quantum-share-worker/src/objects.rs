@@ -12,7 +12,6 @@
 use quantum_share_core::types::{SecretMetadata, SlackRequestFlow, SlackRequestState};
 use quantum_share_server::model::{ReplyInfo, StoredRequest};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use worker::{durable_object, Bucket, DurableObject, Env, Request, Response, Result, State};
 
 pub const BUCKET: &str = "BUCKET";
@@ -312,7 +311,7 @@ impl DurableObject for SlackFlowsObject {
         Self { state, _env: env }
     }
 
-    async fn fetch(&self, req: Request) -> Result<Response> {
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
         let storage = self.state.storage();
         let url = req.url()?;
         let path = url.path();
@@ -364,10 +363,10 @@ impl DurableObject for SlackFlowsObject {
                     if f.state == update.expected_state {
                         f.state = update.new_state;
                         if let Some(channel) = update.dm_channel {
-                            f.dm_channel = Some(channel);
+                            f.sender_dm_channel = Some(channel);
                         }
                         if let Some(ts) = update.dm_ts {
-                            f.dm_ts = Some(ts);
+                            f.sender_dm_ts = Some(ts);
                         }
                         storage.put(&key, f).await?;
                         true
@@ -416,33 +415,51 @@ impl DurableObject for SlackFlowsObject {
                     }
                 }
 
-                // List all flow:* keys and filter
-                let all_keys: HashMap<String, SlackRequestFlow> = storage.list().await?.entries();
-                let mut flows: Vec<SlackRequestFlow> = all_keys
-                    .into_iter()
-                    .filter_map(|(key, flow)| {
-                        if !key.starts_with("flow:") {
-                            return None;
+                // List all keys and filter flows
+                // Note: Durable Object storage.list() returns a Map
+                // We iterate through keys, filter by prefix, and get each flow
+                let all_entries = storage.list().await?;
+                let keys_iter = all_entries.keys();
+                
+                let mut flows: Vec<SlackRequestFlow> = vec![];
+                loop {
+                    let next = keys_iter.next()?;
+                    if next.done() {
+                        break;
+                    }
+                    let key = match next.value().as_string() {
+                        Some(k) => k,
+                        None => continue,
+                    };
+                    if !key.starts_with("flow:") {
+                        continue;
+                    }
+                    let flow: SlackRequestFlow = match storage.get(&key).await? {
+                        Some(f) => f,
+                        None => continue,
+                    };
+                    
+                    // Apply filters
+                    if flow.nudged {
+                        continue;
+                    }
+                    if let Some(due) = flow.nudge_due_at {
+                        if due > now {
+                            continue;
                         }
-                        if flow.nudged {
-                            return None;
-                        }
-                        if let Some(due) = flow.nudge_due_at {
-                            if due > now {
-                                return None;
-                            }
-                        } else {
-                            return None;
-                        }
-                        if flow.state != SlackRequestState::Created
-                            && flow.state != SlackRequestState::SecretReady
-                        {
-                            return None;
-                        }
-                        Some(flow)
-                    })
-                    .take(limit)
-                    .collect();
+                    } else {
+                        continue;
+                    }
+                    if flow.state != SlackRequestState::Created
+                        && flow.state != SlackRequestState::SecretReady
+                    {
+                        continue;
+                    }
+                    flows.push(flow);
+                    if flows.len() >= limit {
+                        break;
+                    }
+                }
                 flows.truncate(limit);
                 Response::from_json(&flows)
             }
@@ -471,7 +488,7 @@ impl DurableObject for SlackFlowsObject {
                     storage.put(&token_key, true).await?;
                     // Set alarm to clean up token after TTL
                     if ttl_seconds > 0 {
-                        let expiry_ms = now_ms() + (ttl_seconds * 1000);
+                        let _expiry_ms = now_ms() + (ttl_seconds * 1000);
                         // Note: We can't set per-key alarms in Durable Objects, so tokens will
                         // remain until the next alarm or manual cleanup. This is acceptable for
                         // our use case as tokens are single-use and short-lived.

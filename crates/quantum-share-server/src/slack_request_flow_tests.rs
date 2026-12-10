@@ -9,7 +9,7 @@ mod request_flow_tests {
         slack::{router_support::SlackBackend, sign_request_flow_token, RequestTokenPurpose, SlackConfig, WorkspaceInstall},
     };
     use bytes::Bytes;
-    use quantum_share_core::types::{RecipientRequest, SlackRequestFlow, SlackRequestState, SecretMetadata};
+    use quantum_share_core::types::{RecipientRequest, SlackRequestFlow, SlackRequestState};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 

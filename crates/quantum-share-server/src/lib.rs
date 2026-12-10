@@ -154,7 +154,7 @@ impl<B: Clone> Clone for AppState<B> {
     }
 }
 
-pub fn router<B: Backend>(
+pub fn router<B: Backend + slack::router_support::SlackBackend>(
     backend: B,
     config: Config,
     slack_config: Option<slack::SlackConfig>,
@@ -566,7 +566,7 @@ async fn email_secret<B: Backend>(
     Ok(StatusCode::ACCEPTED)
 }
 
-async fn create_request<B: Backend>(
+async fn create_request<B: Backend + slack::router_support::SlackBackend>(
     State(st): State<AppState<B>>,
     headers: HeaderMap,
     addr: Option<Extension<ClientAddr>>,
@@ -658,12 +658,14 @@ async fn create_request<B: Backend>(
                                 st.backend.get_slack_request_flow(&id).await,
                                 st.backend.get_workspace_install(&flow_token.team_id).await,
                             ) {
-                                let compose_token = slack::create_request_flow_token(
+                                let compose_token = slack::sign_request_flow_token(
                                     slack_cfg,
                                     &id,
+                                    &flow_token.team_id,
                                     &flow.sender_slack_user_id,
                                     slack::RequestTokenPurpose::Compose,
-                                );
+                                    300,
+                                )?;
                                 let compose_url = format!(
                                     "{}/slack/request/compose?token={}",
                                     st.config.public_url.as_deref().unwrap_or(""),
@@ -753,7 +755,7 @@ async fn get_request<B: Backend>(
     }))
 }
 
-async fn reply_to_request<B: Backend>(
+async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -839,12 +841,14 @@ async fn reply_to_request<B: Backend>(
                                         st.backend.get_slack_request_flow(&id).await,
                                         st.backend.get_workspace_install(&flow_token.team_id).await,
                                     ) {
-                                        let open_token = slack::create_request_flow_token(
+                                        let open_token = slack::sign_request_flow_token(
                                             slack_cfg,
                                             &id,
+                                            &flow_token.team_id,
                                             &flow.recipient_slack_user_id,
                                             slack::RequestTokenPurpose::Open,
-                                        );
+                                            300,
+                                        )?;
                                         let open_url = format!(
                                             "{}/slack/request/open?token={}",
                                             st.config.public_url.as_deref().unwrap_or(""),
@@ -941,7 +945,7 @@ fn authorize(record: &backend::RequestRecord, headers: &HeaderMap, role: Role) -
 }
 
 /// Hands the reply to the requester once, then deletes the request and its reply.
-async fn collect_reply<B: Backend>(
+async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
     headers: HeaderMap,
