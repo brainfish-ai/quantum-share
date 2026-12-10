@@ -12,6 +12,7 @@ export interface SecretStatus {
   one_time: boolean;
   is_file: boolean;
   expires_at: number;
+  requires_human_check?: boolean;
 }
 
 export interface OpenedSecret {
@@ -95,8 +96,8 @@ export const api = {
   secretStatus: (id: string, token: string) =>
     request<SecretStatus>(`/api/secrets/${enc(id)}`, { headers: bearer(token) }),
 
-  openSecret: (id: string, token: string) =>
-    post<OpenedSecret>(`/api/secrets/${enc(id)}/open`, undefined, bearer(token)),
+  openSecret: (id: string, token: string, headers?: Record<string, string>) =>
+    post<OpenedSecret>(`/api/secrets/${enc(id)}/open`, undefined, { ...bearer(token), ...headers }),
 
   /** Without `key`, the email carries a link that can't open the secret on its own. */
   emailSecret: (
