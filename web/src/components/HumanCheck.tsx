@@ -23,6 +23,7 @@ const TIMEOUT_MS = 30_000;
  * check is still running. Tokens work once, so call `reset` after each request.
  * 
  * Uses invisible mode by default, or managed (interactive) mode when `forceInteractive` is true.
+ * When forceInteractive changes from false to true, the widget is re-rendered in managed mode.
  */
 export function useHumanCheck(siteKey: string | null | undefined, forceInteractive = false) {
   const box = useRef<HTMLDivElement>(null);
@@ -30,9 +31,22 @@ export function useHumanCheck(siteKey: string | null | undefined, forceInteracti
   const token = useRef<string | null>(null);
   const waiting = useRef<((t: string | null) => void)[]>([]);
   const [failed, setFailed] = useState(false);
+  const [currentMode, setCurrentMode] = useState<'interaction-only' | 'always'>('interaction-only');
 
   useEffect(() => {
     if (!siteKey || !box.current) return;
+    
+    // Switch to managed mode if forceInteractive is true and we're still in invisible mode
+    const targetMode = forceInteractive ? 'always' : 'interaction-only';
+    if (widget.current && targetMode !== currentMode) {
+      // Re-render widget in the new mode
+      window.turnstile?.remove(widget.current);
+      widget.current = undefined;
+      token.current = null;
+    }
+    
+    if (widget.current) return; // Already have a widget in the correct mode
+    
     let live = true;
     const settle = (t: string | null) => {
       token.current = t;
@@ -47,11 +61,12 @@ export function useHumanCheck(siteKey: string | null | undefined, forceInteracti
         if (!live || !box.current) return;
         widget.current = t.render(box.current, {
           sitekey: siteKey,
-          appearance: forceInteractive ? 'always' : 'interaction-only',
+          appearance: targetMode,
           callback: settle,
           'expired-callback': () => settle(null),
           'error-callback': fail,
         });
+        setCurrentMode(targetMode);
       })
       .catch(() => live && fail());
     return () => {
@@ -59,7 +74,7 @@ export function useHumanCheck(siteKey: string | null | undefined, forceInteracti
       if (widget.current) window.turnstile?.remove(widget.current);
       widget.current = undefined;
     };
-  }, [siteKey, forceInteractive]);
+  }, [siteKey, forceInteractive, currentMode]);
 
   async function headers(): Promise<Record<string, string>> {
     if (!siteKey) return {};

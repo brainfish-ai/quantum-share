@@ -136,15 +136,20 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
   // A one-time secret is deleted when fetched, so keep what came back to retry a wrong passphrase.
   const fetched = useRef<OpenedSecret | null>(null);
   const config = useServerConfig();
-  const [botDetected, setBotDetected] = useState(false);
+  const [needsInteractive, setNeedsInteractive] = useState(false);
   
   // Run motorprint bot detection if human check is required
   useEffect(() => {
     if (!status.requires_human_check) return;
     const detector = createBotDetector({
-      onScore: ({ isBot }) => {
-        // isBot is a signal, not a hard block; touch devices produce few features
-        setBotDetected(isBot);
+      onScore: ({ isBot, windows, reasons }) => {
+        // Escalate to interactive challenge when:
+        // - Signals like teleportClick fire immediately (reasons other than 'motion')
+        // - Motion score alone needs multiple windows for confidence (>= 4)
+        // Once escalated, stay escalated (don't flip back)
+        if (isBot && (windows >= 4 || reasons.some((r) => r !== 'motion'))) {
+          setNeedsInteractive(true);
+        }
       },
     });
     return () => {
@@ -153,7 +158,7 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
   }, [status.requires_human_check]);
 
   const siteKey = status.requires_human_check && config?.turnstile_site_key ? config.turnstile_site_key : null;
-  const humanCheck = useHumanCheck(siteKey, botDetected);
+  const humanCheck = useHumanCheck(siteKey, needsInteractive);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
