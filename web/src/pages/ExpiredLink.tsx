@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router';
 import { AlertCircle } from 'lucide-react';
-import { Alert, Heading, PageHead } from '../components/ui';
+import { Alert, PageHead } from '../components/ui';
 
 export default function ExpiredLinkPage() {
   const [params] = useSearchParams();
