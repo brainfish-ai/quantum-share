@@ -472,7 +472,7 @@ function CopyLinkButton({ link }: { link: string }) {
   );
 }
 
-type DetailData = { stored: StoredRequest; status: Pick<RequestStatus, 'fulfilled' | 'has_passphrase'> | null } | null;
+type DetailData = { stored: StoredRequest; status: Pick<RequestStatus, 'fulfilled' | 'has_passphrase' | 'requires_human_check'> | null } | null;
 
 export async function requestDetailLoader({ params }: LoaderFunctionArgs): Promise<DetailData> {
   const stored = (await loadRequests()).find((r) => r.id === params.id);
