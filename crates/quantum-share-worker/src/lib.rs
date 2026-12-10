@@ -243,7 +243,8 @@ async fn fetch(
 
             Router::new()
                 .route("/slack", get(slack_routes::install_page))
-                .route("/slack/command", post(slack_routes::slash_command))
+                .route("/slack/install", get(slack_routes::install_page))
+                .route("/slack/commands", post(slack_routes::slash_command))
                 .route("/slack/events", post(slack_routes::events))
                 .route("/slack/verify", post(slack_routes::verify_token))
                 .route("/slack/post", post(slack_routes::post_to_slack))
