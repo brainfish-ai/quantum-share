@@ -292,10 +292,10 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
                 onClick={handlePostToSlack}
                 disabled={slackPosting}
               >
-                {slackPosting ? <Spinner /> : 'Post to Slack'}
+                {slackPosting ? <Spinner label="Posting" /> : 'Post to Slack'}
               </button>
               {slackError && (
-                <Alert tone="error" title="Failed to post" className="mt-3">
+                <Alert tone="danger" title="Failed to post">
                   {slackError}
                 </Alert>
               )}

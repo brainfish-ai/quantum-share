@@ -265,10 +265,10 @@ function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
               onClick={handlePostToSlack}
               disabled={slackPosting}
             >
-              {slackPosting ? <Spinner /> : 'Send via Slack'}
+              {slackPosting ? <Spinner label="Sending" /> : 'Send via Slack'}
             </button>
             {slackError && (
-              <Alert tone="error" title="Failed to send" className="mt-3">
+              <Alert tone="danger" title="Failed to send">
                 {slackError}
               </Alert>
             )}
