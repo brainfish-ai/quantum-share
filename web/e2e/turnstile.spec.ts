@@ -69,7 +69,10 @@ test.describe('Turnstile @desktop-only', () => {
     const statusRes = await request.get(`/api/secrets/${id}/status`, {
       headers: secret.headers,
     });
-    expect(statusRes.ok()).toBeTruthy();
+    if (!statusRes.ok()) {
+      const errorBody = await statusRes.text();
+      throw new Error(`status failed with ${statusRes.status()}: ${errorBody}`);
+    }
     const status = await statusRes.json();
     expect(status.requires_human_check).toBe(true);
   });
