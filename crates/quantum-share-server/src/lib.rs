@@ -646,6 +646,7 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
 
     // Consume slack token and update flow state if present
     if let Some(flow_token) = slack_flow_token {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         if let Some(slack_cfg) = &st.slack_config {
             // Consume token atomically (24 hour TTL)
             if !st
@@ -853,7 +854,9 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
             }
 
             // Update Slack flow state if token was consumed
+            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
             if let Some(flow_token) = slack_flow_token {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
                 if let Some(slack_cfg) = &st.slack_config {
                     // Update flow state: RecipientReady -> SecretReady
                     let updated = st
@@ -1012,7 +1015,9 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
             debug!("request collected");
 
             // Update Slack flow state if token was consumed
+            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
             if let Some(flow_token) = slack_flow_token {
+                #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
                 if let Some(slack_cfg) = &st.slack_config {
                     // Update flow state: SecretReady -> Opened
                     let updated = st
