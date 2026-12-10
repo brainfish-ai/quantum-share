@@ -202,6 +202,9 @@ async fn fetch(
                 .route("/slack/command", post(slack_routes::slash_command))
                 .route("/slack/events", post(slack_routes::events))
                 .route("/slack/verify", post(slack_routes::verify_token))
+                .route("/request/receive", get(slack_routes::receive_request))
+                .route("/request/compose", get(slack_routes::compose_request))
+                .route("/request/open", get(slack_routes::open_request))
                 .with_state(state)
         } else {
             router(backend, config.clone())

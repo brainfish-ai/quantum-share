@@ -8,6 +8,7 @@ pub mod email;
 pub mod error;
 pub mod model;
 pub mod slack;
+pub mod slack_nudges;
 pub mod slack_routes;
 
 #[cfg(test)]
