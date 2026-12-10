@@ -94,17 +94,19 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
   const config = useServerConfig();
   const human = useHumanCheck(config?.turnstile_site_key);
   
-  // Extract and clear slack_token from URL immediately (before any other state)
-  const [slackToken] = useState(() => {
+  // Extract and clear slack_token and slack_sender from URL immediately (before any other state)
+  const [slackInfo] = useState<{ token: string; sender?: string } | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('slack_token');
-    if (token) {
-      // Strip slack_token from URL before anything else
+    const sender = params.get('slack_sender');
+    if (token || sender) {
+      // Strip Slack params from URL before anything else
       params.delete('slack_token');
+      params.delete('slack_sender');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
     }
-    return token;
+    return token ? { token, sender: sender || undefined } : null;
   });
 
   async function submit(e: FormEvent) {
@@ -123,8 +125,8 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
       await prepareStorage();
       const k = await crypto.generateRequestKey();
       const headers = await human.headers();
-      if (slackToken) {
-        headers['x-slack-token'] = slackToken;
+      if (slackInfo?.token) {
+        headers['x-slack-token'] = slackInfo.token;
       }
       const res = await api
         .createRequest(
@@ -165,8 +167,13 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
   return (
     <Card>
       <PageHead title="Request a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} />}>
-        Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
-        a post-quantum key that only this browser holds, so nobody else can read the reply, including us.
+        {slackInfo?.sender ? (
+          <>@{slackInfo.sender} asked you to share a secret securely. It's encrypted in your browser with
+          a post-quantum key that only this browser holds, so nobody else can read the reply, including us.</>
+        ) : (
+          <>Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
+          a post-quantum key that only this browser holds, so nobody else can read the reply, including us.</>
+        )}
       </PageHead>
       <form onSubmit={submit} className="mt-6 space-y-6">
         <ExpiryPicker value={expiration} onChange={setExpiration} legend="Link works for" />
@@ -488,17 +495,19 @@ export function RequestDetailPage() {
   const config = useServerConfig();
   const [needsInteractive, setNeedsInteractive] = useState(false);
   
-  // Extract and clear slack_token from URL immediately (before any other state)
-  const [slackToken] = useState(() => {
+  // Extract and clear slack_token and slack_sender from URL immediately (before any other state)
+  const [slackInfo] = useState<{ token: string; sender?: string } | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('slack_token');
-    if (token) {
-      // Strip slack_token from URL before anything else
+    const sender = params.get('slack_sender');
+    if (token || sender) {
+      // Strip Slack params from URL before anything else
       params.delete('slack_token');
+      params.delete('slack_sender');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
     }
-    return token;
+    return token ? { token, sender: sender || undefined } : null;
   });
 
   // Run motorprint bot detection if human check is required (for Slack-originated replies)
@@ -572,8 +581,8 @@ export function RequestDetailPage() {
       if (!reply) {
         // Get human check headers if required (for Slack-originated replies)
         const headers = status.requires_human_check 
-          ? { ...await humanCheck.headers(), ...(slackToken ? { 'x-slack-token': slackToken } : {}) }
-          : slackToken ? { 'x-slack-token': slackToken } : undefined;
+          ? { ...await humanCheck.headers(), ...(slackInfo?.token ? { 'x-slack-token': slackInfo.token } : {}) }
+          : slackInfo?.token ? { 'x-slack-token': slackInfo.token } : undefined;
         reply = await api.collect(stored.id, stored.token!, headers);
         await saveReply(stored.id, reply);
       }
@@ -612,7 +621,11 @@ export function RequestDetailPage() {
   return (
     <Card>
       <PageHead title="Someone replied to your request" scene={<IsoScene state={busy ? 'unlocking' : 'locked'} />}>
-        It's decrypted here with the key in this browser, then deleted from the server.
+        {slackInfo?.sender ? (
+          <>@{slackInfo.sender} sent you a secret. It's decrypted here with the key in this browser, then deleted from the server.</>
+        ) : (
+          <>It's decrypted here with the key in this browser, then deleted from the server.</>
+        )}
       </PageHead>
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
         {status.has_passphrase && (

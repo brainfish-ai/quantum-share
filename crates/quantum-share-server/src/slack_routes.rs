@@ -736,8 +736,11 @@ pub async fn receive_request<B: Backend + SlackBackend>(
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
-    // Pass token to web app - it will include it in create_request, where we'll consume it atomically
-    let redirect_url = format!("{}/request?slack_token={}", state.public_url, token);
+    // Pass token and sender info to web app - it will include token in create_request, where we'll consume it atomically
+    let redirect_url = format!(
+        "{}/request?slack_token={}&slack_sender={}",
+        state.public_url, token, urlencoding::encode(&flow.sender_slack_user_id)
+    );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
 
@@ -806,10 +809,11 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         }
     };
 
-    // Redirect with fingerprint in fragment and token in query
+    // Redirect with fingerprint in fragment, token and recipient info in query
     let redirect_url = format!(
-        "{}/r/{}#{}?slack_token={}",
-        state.public_url, flow_token.request_id, fingerprint, token
+        "{}/r/{}#{}?slack_token={}&slack_recipient={}",
+        state.public_url, flow_token.request_id, fingerprint, token,
+        urlencoding::encode(&flow.recipient_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
@@ -861,10 +865,11 @@ pub async fn open_request<B: Backend + SlackBackend>(
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
-    // Pass token to web app with request_id - it will include token in collect_reply
+    // Pass token and sender info to web app with request_id - it will include token in collect_reply
     let redirect_url = format!(
-        "{}/requests/{}?slack_token={}",
-        state.public_url, flow_token.request_id, token
+        "{}/requests/{}?slack_token={}&slack_sender={}",
+        state.public_url, flow_token.request_id, token,
+        urlencoding::encode(&flow.sender_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }

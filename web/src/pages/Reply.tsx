@@ -116,17 +116,19 @@ function ReplyForm({
   const [busy, setBusy] = useState(false);
   const safetyCodeValue = safetyCode(fingerprint);
   
-  // Extract and clear slack_token from URL immediately (before any other state)
-  const [slackToken] = useState(() => {
+  // Extract and clear slack_token and slack_recipient from URL immediately (before any other state)
+  const [slackInfo] = useState<{ token: string; recipient?: string } | null>(() => {
     const params = new URLSearchParams(window.location.search);
     const slackTok = params.get('slack_token');
-    if (slackTok) {
-      // Strip slack_token from URL before anything else
+    const recipient = params.get('slack_recipient');
+    if (slackTok || recipient) {
+      // Strip Slack params from URL before anything else
       params.delete('slack_token');
+      params.delete('slack_recipient');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
     }
-    return slackTok;
+    return slackTok ? { token: slackTok, recipient: recipient || undefined } : null;
   });
 
   useEffect(() => setErrors({}), [mode]);
@@ -147,7 +149,7 @@ function ReplyForm({
       const isFile = mode === 'file';
       const encrypted = await crypto.encryptReply(data, status.public_key, id, isFile, usePassphrase ? passphrase : undefined);
       data.fill(0);
-      const headers = slackToken ? { 'x-slack-token': slackToken } : undefined;
+      const headers = slackInfo?.token ? { 'x-slack-token': slackInfo.token } : undefined;
       await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile }, headers);
       onSent();
     } catch (err) {
@@ -170,12 +172,17 @@ function ReplyForm({
   return (
     <Card>
       <PageHead title="Someone asked you for a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} item={mode} />}>
-        What you enter is encrypted in your browser for the person who sent you this link. Only their browser can
-        decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.
+        {slackInfo?.recipient ? (
+          <>@{slackInfo.recipient} is ready to receive your secret. What you enter is encrypted in your browser.
+          Only their browser can decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.</>
+        ) : (
+          <>What you enter is encrypted in your browser for the person who sent you this link. Only their browser can
+          decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.</>
+        )}
       </PageHead>
 
       <div className="mt-6 space-y-4">
-        {slackToken && (
+        {slackInfo && (
           <div className="rounded-md border border-line-strong bg-mono-50 dark:bg-mono-900/20 p-4">
             <div className="text-sm font-medium text-ink mb-1">Safety code</div>
             <div className="font-mono text-2xl font-bold text-primary tracking-wider">{safetyCodeValue}</div>
