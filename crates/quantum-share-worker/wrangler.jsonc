@@ -67,9 +67,12 @@
           { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      // Namespaces quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES (IDs aren't secret). The deploy runs
+      // scripts/ensure-kv.mjs, which does nothing while real IDs are here. Put back a REPLACE_WITH_<ENV>_*_ID marker
+      // and it finds or creates the namespace instead (that needs the Workers KV Storage: Edit token permission).
       "kv_namespaces": [
-        { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_STAGING_WORKSPACES_ID" },
-        { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_STAGING_NONCES_ID" }
+        { "binding": "SLACK_WORKSPACES", "id": "6962ef776d124766a553821740520b02" },
+        { "binding": "SLACK_NONCES", "id": "4b167e68455f4fa39ac0c4c482b75766" }
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets-staging" }],
       "ratelimits": [
@@ -98,9 +101,12 @@
           { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      // Namespaces quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES (IDs aren't secret). The deploy runs
+      // scripts/ensure-kv.mjs, which does nothing while real IDs are here. Put back a REPLACE_WITH_<ENV>_*_ID marker
+      // and it finds or creates the namespace instead (that needs the Workers KV Storage: Edit token permission).
       "kv_namespaces": [
-        { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_PROD_WORKSPACES_ID" },
-        { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_PROD_NONCES_ID" }
+        { "binding": "SLACK_WORKSPACES", "id": "2aceae48654c4000a6ff834542534c81" },
+        { "binding": "SLACK_NONCES", "id": "e99268447c1147718cdf200509565fab" }
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets" }],
       "ratelimits": [

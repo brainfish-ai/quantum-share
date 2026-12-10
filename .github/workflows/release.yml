@@ -26,6 +26,12 @@ on:
         required: false
       TURNSTILE_SECRET_KEY:
         required: false
+      SLACK_CLIENT_ID:
+        required: false
+      SLACK_CLIENT_SECRET:
+        required: false
+      SLACK_SIGNING_SECRET:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -377,3 +383,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+      SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
+      SLACK_CLIENT_SECRET: ${{ secrets.SLACK_CLIENT_SECRET }}
+      SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}

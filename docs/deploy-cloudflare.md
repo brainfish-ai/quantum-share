@@ -127,6 +127,7 @@ Create a token at **My Profile** > **API Tokens** > **Create Custom Token**:
 | --- | --- |
 | Account > Workers Scripts | Edit |
 | Account > Workers R2 Storage | Edit |
+| Account > Workers KV Storage | Edit, only if a Slack KV ID in `wrangler.jsonc` is a `REPLACE_WITH_*` marker |
 | Account > Account Settings | Read |
 | Zone > Workers Routes | Edit, for the SaaS zone only |
 | Zone > Zone | Read, for the SaaS zone only |
@@ -152,6 +153,9 @@ In the repository's **Settings** > **Secrets and variables** > **Actions**:
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | Both | The account ID, from the dashboard sidebar |
 | `RESEND_API_KEY` | Secret | Email | A Resend API key with sending access for `share.brainfish.ai` |
 | `TURNSTILE_SECRET_KEY` | Secret | Turnstile | The widget's secret key |
+| `SLACK_CLIENT_ID` | Secret | Slack | Slack app > **Basic Information** > **App Credentials** > **Client ID** |
+| `SLACK_CLIENT_SECRET` | Secret | Slack | The same section, **Client Secret** |
+| `SLACK_SIGNING_SECRET` | Secret | Slack | The same section, **Signing Secret** |
 | `STAGING_PUBLIC_URL` | Variable | Optional | Overrides staging's `PUBLIC_URL`, which `wrangler.jsonc` sets to https://quantum-share-staging.brainfish-pty-ltd.workers.dev |
 | `TURNSTILE_SITE_KEY` | Variable | Turnstile | The widget's site key |
 
@@ -192,6 +196,22 @@ records. Cloudflare renews the certificate over the CNAME. Keep them if you'd ra
   a tag in **ref**. Served at https://share.brainfish.ai.
 
 Secrets are uploaded with each deploy, from the GitHub secrets, through a file only the deploy step can read.
+
+Slack needs nothing else by hand ([docs/slack.md](slack.md)). Each deploy also:
+
+- Checks the Slack KV namespaces (`scripts/ensure-kv.mjs`). Their IDs (`quantum-share-<env>-SLACK_WORKSPACES` and
+  `-SLACK_NONCES`) are committed in `wrangler.jsonc`, so normally this makes no Cloudflare API call. For a new
+  account, put back a `REPLACE_WITH_STAGING_*_ID` or `REPLACE_WITH_PROD_*_ID` marker: the step then finds or
+  creates the namespace and fills in its ID in the runner's checkout, which needs the token's Workers KV Storage:
+  Edit permission. Either way the step fails if a placeholder is left.
+- Makes `SLACK_TOKEN_ENCRYPTION_KEY` (32 random bytes, hex) the first time all three Slack secrets are set, and
+  never replaces it, because a new key couldn't decrypt the bot tokens already stored. If the key is lost on
+  purpose, delete it with `wrangler secret delete`, deploy, and have each workspace reinstall the app.
+- Leaves Slack off if the three GitHub secrets aren't all set. The rest of the site deploys and works, and
+  `/slack/*` answers `503 {"error":"slack_not_configured"}`.
+
+After a deploy the workflow compares the live site with the build. New files can take a minute to reach every
+Cloudflare location, so a mismatch is retried for two minutes before the deploy is marked failed.
 After deploying, the workflow checks `/health` and `/api/config` on the public URL, so the first production run
 fails until the DNS records are in and the certificate is active.
 
