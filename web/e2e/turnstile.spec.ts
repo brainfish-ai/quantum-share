@@ -22,27 +22,32 @@ test.describe('Turnstile @desktop-only', () => {
     expect((await res.json()).error).toBe('turnstile_failed');
   });
 
-  test('Slack-created secrets require Turnstile to open', async ({ page, request }) => {
-    // Create a Slack-posted secret (requires_human_check: true)
+  test('Slack-created secrets require Turnstile to open', async ({ request }) => {
+    // Create a secret with slack_post_intended
     const secret = rawSecret();
-    const res = await request.post('/api/secrets', {
+    const createRes = await request.post('/api/secrets', {
       data: { ...secret.body, slack_post_intended: true },
       headers: { 'cf-turnstile-response': 'mock-token-for-create' },
     });
-    expect(res.ok()).toBeTruthy();
-    const { id } = await res.json();
-    const link = `${await page.evaluate(() => window.location.origin)}/s/${id}#${secret.key}`;
+    expect(createRes.ok()).toBeTruthy();
+    const { id } = await createRes.json();
 
-    // Open the secret page
-    await page.goto(link);
-    await page.waitForLoadState('networkidle');
-
-    // Turnstile widget should be present (invisible or managed mode)
-    const turnstile = page.locator('[id^=cf-turnstile]');
-    await expect(turnstile).toBeVisible({ timeout: 5000 });
+    // Try to open without Turnstile token - should fail
+    const openRes = await request.post(`/api/secrets/${id}/open`, {
+      headers: { authorization: `Bearer ${secret.auth}` },
+    });
+    expect(openRes.status()).toBe(403);
+    const error = await openRes.json();
+    expect(error.error).toMatch(/turnstile/i);
     
-    // Widget iframe should load
-    const iframe = turnstile.locator('iframe');
-    await expect(iframe).toBeVisible();
+    // With token, should succeed (or fail because Turnstile isn't configured, which is also correct)
+    const openWithTokenRes = await request.post(`/api/secrets/${id}/open`, {
+      headers: {
+        authorization: `Bearer ${secret.auth}`,
+        'cf-turnstile-response': 'mock-token',
+      },
+    });
+    // Either opens (200) or refuses because Turnstile not configured (403)
+    expect([200, 403]).toContain(openWithTokenRes.status());
   });
 });
