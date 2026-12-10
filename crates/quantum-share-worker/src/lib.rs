@@ -21,7 +21,7 @@ use backend::{EnvSettings, WorkerBackend};
 use quantum_share_server::{router, slack::SlackConfig, slack_routes, Config};
 use std::sync::Arc;
 use tower_service::Service;
-use worker::{console_warn, event, Context, Env, HttpRequest};
+use worker::{console_error, console_log, console_warn, event, Context, Env, HttpRequest, ScheduleContext, ScheduledEvent};
 
 const TURNSTILE_ORIGIN: &str = "https://challenges.cloudflare.com";
 
@@ -125,6 +125,38 @@ fn is_private(path: &str) -> bool {
         || ["/s/", "/r/", "/requests/"]
             .iter()
             .any(|p| path.starts_with(p))
+}
+
+#[event(scheduled)]
+async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) -> worker::Result<()> {
+    // Process Slack request flow nudges every 5 minutes
+    let backend = WorkerBackend::new(env.clone());
+    
+    let slack_config = match slack_config_from_env(&env) {
+        Ok(c) => c,
+        Err(e) => {
+            console_error!("Failed to load Slack config: {:?}", e);
+            return Ok(());
+        }
+    };
+    
+    let public_url = env
+        .var("PUBLIC_URL")
+        .map(|v| v.to_string())
+        .unwrap_or_else(|_| "https://share.brainfish.ai".to_string());
+    
+    match quantum_share_server::slack_nudges::process_nudges(&backend, &slack_config, &public_url).await {
+        Ok(count) => {
+            if count > 0 {
+                console_log!("Sent {} nudges", count);
+            }
+        }
+        Err(e) => {
+            console_error!("Failed to process nudges: {:?}", e);
+        }
+    }
+    
+    Ok(())
 }
 
 #[event(fetch)]
