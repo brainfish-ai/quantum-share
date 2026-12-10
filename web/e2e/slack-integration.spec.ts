@@ -3,7 +3,6 @@ import { createHmac } from 'crypto';
 import { otherBrowser } from './helpers';
 
 const SLACK_SIGNING_SECRET = 'test_signing_secret_32chars_long';
-const API_BASE = process.env.VITE_API_BASE || 'http://127.0.0.1:3000';
 const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
 
 /** Sign a Slack request */
@@ -21,7 +20,9 @@ test.describe('Slack request flow full integration', () => {
     await fetch(`${MOCK_SLACK_BASE}/test/reset`, { method: 'POST' });
   });
 
-  test('full slack /qshare @user flow with safety codes and human check', async ({ page, browser }, info) => {
+  test('full slack /qshare @user flow with safety codes and human check', async ({ page, browser, baseURL }, info) => {
+    const API_BASE = baseURL || 'http://127.0.0.1:4173';
+    
     // Step 1: Seed workspace via OAuth callback
     // Get OAuth URL to extract state parameter
     const installPage = await fetch(`${API_BASE}/slack/install`);
@@ -96,9 +97,18 @@ test.describe('Slack request flow full integration', () => {
     const receiveUrl = receiveButton.url;
     expect(receiveUrl).toMatch(/\/slack\/request\/receive\?token=/);
     
-    // Step 4: Recipient opens receive URL
+    // Step 4: Check the receive URL redirect manually first
+    const redirectCheck = await fetch(receiveUrl, { redirect: 'manual' });
+    console.log('Receive URL:', receiveUrl);
+    console.log('Redirect status:', redirectCheck.status);
+    console.log('Redirect Location:', redirectCheck.headers.get('Location'));
+    expect([301, 302, 303, 307, 308]).toContain(redirectCheck.status);
+    
     const recipient = await otherBrowser(browser, info);
     await recipient.page.goto(receiveUrl);
+    
+    // Log actual URL for debugging
+    console.log('After goto, URL:', recipient.page.url());
     
     // Should redirect to /request with slack_token and slack_sender
     await recipient.page.waitForURL(/\/request\?/);
@@ -223,7 +233,8 @@ test.describe('Slack request flow full integration', () => {
   });
 
 
-  test('tampered token gives /expired?reason=invalid', async ({ page }) => {
+  test('tampered token gives /expired?reason=invalid', async ({ page, baseURL }) => {
+    const API_BASE = baseURL || 'http://127.0.0.1:4173';
     const tamperedUrl = `${API_BASE}/slack/request/receive?token=tampered.signature.invalid`;
     await page.goto(tamperedUrl);
     

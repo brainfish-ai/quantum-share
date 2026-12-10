@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 
-const API_BASE = 'http://127.0.0.1:3000';
 const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
 
 test.describe('Slack request flow end-to-end', () => {
@@ -9,7 +8,8 @@ test.describe('Slack request flow end-to-end', () => {
     await fetch(`${MOCK_SLACK_BASE}/test/reset`, { method: 'POST' });
   });
 
-  test('/slack routes are mounted', async () => {
+  test('/slack routes are mounted', async ({ baseURL }) => {
+    const API_BASE = baseURL || 'http://127.0.0.1:4173';
     const response = await fetch(`${API_BASE}/slack`, { method: 'GET' });
     // Slack install page should return 200 (not 404)
     expect(response.status).toBe(200);

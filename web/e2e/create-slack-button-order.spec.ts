@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import { createHmac } from 'crypto';
 
 const SLACK_SIGNING_SECRET = 'test_signing_secret_32chars_long';
-const API_BASE = process.env.VITE_API_BASE || 'http://127.0.0.1:3000';
 const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
 
 function signSlackRequest(timestamp: string, body: string): string {
@@ -13,11 +12,17 @@ function signSlackRequest(timestamp: string, body: string): string {
   return `v0=${signature}`;
 }
 
+// Helper to get API base from playwright config
+function getApiBase(baseURL: string | undefined): string {
+  return baseURL || 'http://127.0.0.1:4173';
+}
+
 test.describe('Create page Slack button order', () => {
-  test.beforeEach(async () => {
+  test.beforeEach(async ({}, testInfo) => {
     await fetch(`${MOCK_SLACK_BASE}/test/reset`, { method: 'POST' });
     
     // Seed workspace via OAuth
+    const API_BASE = getApiBase(testInfo.project.use.baseURL as string | undefined);
     const installPage = await fetch(`${API_BASE}/slack/install`);
     const installHtml = await installPage.text();
     const oauthUrlMatch = installHtml.match(/href="([^"]+client_id=test_client_id[^"]+)"/);
@@ -38,7 +43,8 @@ test.describe('Create page Slack button order', () => {
     await expect(page.getByRole('button', { name: /Encrypt and create link/ })).toBeVisible();
   });
 
-  test('when Slack context targets channel, Post to channel is primary', async ({ page }) => {
+  test('when Slack context targets channel, Post to channel is primary', async ({ page, baseURL }) => {
+    const API_BASE = getApiBase(baseURL);
     // Get a slack_context token for channel sharing
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const body = new URLSearchParams({
@@ -84,7 +90,8 @@ test.describe('Create page Slack button order', () => {
     }
   });
 
-  test('when Slack context targets user (DM), request flow is primary', async ({ page }) => {
+  test('when Slack context targets user (DM), request flow is primary', async ({ page, baseURL }) => {
+    const API_BASE = getApiBase(baseURL);
     // This test verifies the fix for Task A
     // Get a slack_context token for DM sharing
     const timestamp = Math.floor(Date.now() / 1000).toString();
