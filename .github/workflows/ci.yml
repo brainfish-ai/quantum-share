@@ -186,6 +186,11 @@ jobs:
           # Every test comes from 127.0.0.1, so per-IP limits are off here; unit tests cover them.
           RATE_LIMIT_CREATE_PER_MINUTE: "0"
           RATE_LIMIT_EMAIL_PER_MINUTE: "0"
+          # Test Slack configuration for E2E tests
+          SLACK_CLIENT_ID: test_client_id
+          SLACK_CLIENT_SECRET: test_client_secret
+          SLACK_SIGNING_SECRET: test_signing_secret_32chars_long
+          SLACK_TOKEN_ENCRYPTION_KEY: test_token_encryption_key_32b
         run: |
           ./target/debug/quantum-share-api > api.log 2>&1 &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:3000/health && exit 0; sleep 1; done
@@ -267,12 +272,18 @@ jobs:
           npx wrangler dev --port 8787 --ip 127.0.0.1 \
             --var PUBLIC_URL:http://127.0.0.1:8787 \
             --var RESEND_API_KEY:test --var RESEND_API_URL:http://127.0.0.1:4010/emails \
+            --var SLACK_CLIENT_ID:test_client_id --var SLACK_CLIENT_SECRET:test_client_secret \
+            --var SLACK_SIGNING_SECRET:test_signing_secret_32chars_long \
+            --var SLACK_TOKEN_ENCRYPTION_KEY:test_token_encryption_key_32b \
             > ../../wrangler.log 2>&1 &
           # A second instance with Cloudflare's always-pass Turnstile test keys.
           npx wrangler dev --port 8788 --ip 127.0.0.1 --inspector-port 9330 \
             --persist-to /tmp/wrangler-turnstile \
             --var TURNSTILE_SITE_KEY:1x00000000000000000000AA \
             --var TURNSTILE_SECRET_KEY:1x0000000000000000000000000000000AA \
+            --var SLACK_CLIENT_ID:test_client_id --var SLACK_CLIENT_SECRET:test_client_secret \
+            --var SLACK_SIGNING_SECRET:test_signing_secret_32chars_long \
+            --var SLACK_TOKEN_ENCRYPTION_KEY:test_token_encryption_key_32b \
             > ../../wrangler-turnstile.log 2>&1 &
           for port in 8787 8788; do
             for _ in $(seq 1 90); do curl -sf http://127.0.0.1:$port/health && break; sleep 2; done
