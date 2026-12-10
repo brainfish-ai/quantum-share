@@ -349,11 +349,12 @@ mod tests {
             async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
                 Ok(self.states.lock().await.remove(state).is_some())
             }
-            
+
             async fn secret_metadata(
                 &self,
                 _id: &str,
-            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>>
+            {
                 Ok(None)
             }
         }
@@ -433,11 +434,12 @@ mod tests {
             async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
                 Ok(self.states.lock().await.remove(state).is_some())
             }
-            
+
             async fn secret_metadata(
                 &self,
                 _id: &str,
-            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>>
+            {
                 Ok(None)
             }
         }
@@ -458,7 +460,9 @@ mod tests {
         >,
         used_tokens: std::sync::Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>,
         secrets: std::sync::Arc<
-            tokio::sync::Mutex<std::collections::HashMap<String, quantum_share_core::types::SecretMetadata>>,
+            tokio::sync::Mutex<
+                std::collections::HashMap<String, quantum_share_core::types::SecretMetadata>,
+            >,
         >,
     }
 
@@ -476,7 +480,7 @@ mod tests {
                 )),
             }
         }
-        
+
         async fn create_secret_without_human_check(&self, id: &str) {
             use quantum_share_core::types::{EncryptionMode, SecretMetadata};
             let meta = SecretMetadata {
@@ -542,7 +546,7 @@ mod tests {
         async fn verify_oauth_state(&self, _state: &str) -> crate::backend::Result<bool> {
             Ok(true)
         }
-        
+
         async fn secret_metadata(
             &self,
             id: &str,
@@ -551,7 +555,7 @@ mod tests {
             if let Some(meta) = self.secrets.lock().await.get(id).cloned() {
                 return Ok(Some(meta));
             }
-            
+
             // For tests that don't explicitly create secrets, return a default
             // with requires_human_check=true so they pass the defence-in-depth check
             use quantum_share_core::types::{EncryptionMode, SecretMetadata};
@@ -883,7 +887,7 @@ mod tests {
         // Create valid context token and try to post
         let token =
             create_context_token(&config, team_id, "U123", Some("C456".to_string())).unwrap();
-        
+
         let post_req = PostToSlackRequest {
             token,
             link: format!("https://example.com/s/{}#key", secret_id),

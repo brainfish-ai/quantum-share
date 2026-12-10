@@ -432,7 +432,7 @@ pub mod router_support {
 
         /// Verify and consume OAuth state (single-use)
         fn verify_oauth_state(&self, state: &str) -> impl Future<Output = Result<bool>> + Send;
-        
+
         /// Get secret metadata (for defence-in-depth check that posted secrets have requires_human_check)
         fn secret_metadata(
             &self,
