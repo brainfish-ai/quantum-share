@@ -79,6 +79,53 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
     let mut sent = 0;
 
     for flow in flows {
+        // Check if flow has expired while in SecretReady state
+        // If so, mark as Expired and send receipt instead of nudge
+        if flow.state == quantum_share_core::types::SlackRequestState::SecretReady
+            && flow.expires_at <= now
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                // Mark as Expired
+                let updated = backend
+                    .update_slack_request_flow_state(
+                        &flow.request_id,
+                        quantum_share_core::types::SlackRequestState::SecretReady,
+                        quantum_share_core::types::SlackRequestState::Expired,
+                        None,
+                        None,
+                    )
+                    .await;
+
+                if let Ok(true) = updated {
+                    // Get workspace install and send expiry receipt
+                    if let (Ok(Some(install)), Some(channel), Some(ts)) = (
+                        backend.get_workspace_install(&flow.team_id).await,
+                        flow.sender_dm_channel.as_ref(),
+                        flow.sender_dm_ts.as_ref(),
+                    ) {
+                        if let Ok(bot_token) = crate::slack::decrypt_token(
+                            &install.encrypted_bot_token,
+                            &flow.team_id,
+                            &slack_config.token_encryption_key,
+                        ) {
+                            let _ = send_nudge(
+                                &bot_token,
+                                channel,
+                                ts,
+                                &format!(
+                                    "Your secret for <@{}> expired unopened",
+                                    flow.recipient_slack_user_id
+                                ),
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
         // Mark as nudged first (idempotent)
         if let Err(e) = backend
             .mark_slack_request_flow_nudged(&flow.request_id)
