@@ -69,15 +69,24 @@ test.describe('Slack request flow full integration', () => {
     expect(commandResponse.status).toBe(200);
     const commandResult = await commandResponse.json();
     expect(commandResult.response_type).toBe('ephemeral');
+    expect(commandResult.text).toContain('Request sent');
     
-    // Step 3: Read the recipient DM from mock Slack
-    const messagesResponse = await fetch(`${MOCK_SLACK_BASE}/test/messages`);
-    const messages = await messagesResponse.json();
+    // Step 3: Poll for the recipient DM from mock Slack (may take a moment to arrive)
+    let recipientDm: any = null;
+    await expect.poll(async () => {
+      const messagesResponse = await fetch(`${MOCK_SLACK_BASE}/test/messages`);
+      const messages = await messagesResponse.json();
+      recipientDm = messages.find((m: any) => 
+        m.channel && m.channel.includes('U123RECIPIENT') && 
+        m.text && m.text.includes('wants to send you a secret')
+      );
+      return recipientDm !== undefined;
+    }, {
+      message: 'Recipient DM should arrive',
+      timeout: 10000,
+      intervals: [100, 250, 500, 1000],
+    }).toBe(true);
     
-    // Should have sent a DM to recipient with "Receive securely" button
-    const recipientDm = messages.find((m: any) => 
-      m.channel.includes('U123RECIPIENT') && m.text.includes('wants to send you a secret')
-    );
     expect(recipientDm).toBeTruthy();
     
     // Extract receive URL from button
@@ -183,24 +192,27 @@ test.describe('Slack request flow full integration', () => {
     await recipientFinal.page.getByRole('button', { name: 'Decrypt reply' }).click();
     await expect(recipientFinal.page.getByTestId('secret-text')).toHaveText(secretText);
     
+    // Step 8: Test token replay - revisit used URLs and expect reason=used
+    // All tokens have been consumed, so revisiting should give /expired?reason=used
+    
+    // Try to revisit receive URL
+    await recipientFinal.page.goto(receiveUrl);
+    await recipientFinal.page.waitForURL(/\/expired/);
+    expect(new URL(recipientFinal.page.url()).searchParams.get('reason')).toBe('used');
+    
+    // Try to revisit compose URL  
+    await page.goto(composeUrl);
+    await page.waitForURL(/\/expired/);
+    expect(new URL(page.url()).searchParams.get('reason')).toBe('used');
+    
+    // Try to revisit open URL
+    await recipientFinal.page.goto(openUrl);
+    await recipientFinal.page.waitForURL(/\/expired/);
+    expect(new URL(recipientFinal.page.url()).searchParams.get('reason')).toBe('used');
+    
     await recipientFinal.context.close();
   });
 
-  test('token replay gives 403 and redirects to /expired?reason=used', async ({ page }) => {
-    // This test requires full setup: seed workspace, create flow, consume token, replay
-    // For now, we test the basic redirect behavior
-    
-    // Visit an open URL with an invalid/used token
-    // (Real implementation would do full setup first)
-    const fakeOpenUrl = `${API_BASE}/slack/request/open?token=invalid.token.here`;
-    await page.goto(fakeOpenUrl);
-    
-    // Should redirect to /expired with reason
-    await page.waitForURL(/\/expired/);
-    const url = new URL(page.url());
-    // Will be either 'invalid' (bad token) or 'expired' (wrong state)
-    expect(['invalid', 'expired', 'used']).toContain(url.searchParams.get('reason'));
-  });
 
   test('tampered token gives /expired?reason=invalid', async ({ page }) => {
     const tamperedUrl = `${API_BASE}/slack/request/receive?token=tampered.signature.invalid`;
