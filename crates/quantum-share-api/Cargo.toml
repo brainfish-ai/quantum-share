@@ -18,7 +18,7 @@ bytes = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["cors"] }
-fred = "10"
+fred = { version = "10", features = ["i-scripts"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = "0.1"

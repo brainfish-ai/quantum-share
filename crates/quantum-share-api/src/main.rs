@@ -298,70 +298,105 @@ impl Backend for RedisBackend {
         dm_channel: Option<String>,
         dm_ts: Option<String>,
     ) -> Result<bool> {
-        let Some(mut flow) = self.get_slack_request_flow(request_id).await? else {
-            return Ok(false);
-        };
-        if flow.state != expected_state {
-            return Ok(false);
-        }
-        flow.state = new_state;
-        if let Some(channel) = dm_channel {
-            if flow.state == quantum_share_core::types::SlackRequestState::RecipientReady {
-                flow.sender_dm_channel = Some(channel);
-                flow.sender_dm_ts = dm_ts;
-            } else {
-                flow.recipient_dm_channel = Some(channel);
-                flow.recipient_dm_ts = dm_ts;
-            }
-        }
-        let ttl = flow.expires_at - now();
-        let _: () = self
+        // Lua script for atomic compare-and-set on flow state
+        // Returns 1 if updated, 0 if the expected state didn't match or key doesn't exist
+        let script = r#"
+            local key = KEYS[1]
+            local expected_state = ARGV[1]
+            local new_state = ARGV[2]
+            local dm_channel = ARGV[3]
+            local dm_ts = ARGV[4]
+            local now = tonumber(ARGV[5])
+            
+            local json = redis.call('GET', key)
+            if not json then
+                return 0
+            end
+            
+            local flow = cjson.decode(json)
+            if flow.state ~= expected_state then
+                return 0
+            end
+            
+            flow.state = new_state
+            if dm_channel ~= '' then
+                if new_state == 'recipient_ready' then
+                    flow.sender_dm_channel = dm_channel
+                    if dm_ts ~= '' then
+                        flow.sender_dm_ts = dm_ts
+                    end
+                else
+                    flow.recipient_dm_channel = dm_channel
+                    if dm_ts ~= '' then
+                        flow.recipient_dm_ts = dm_ts
+                    end
+                end
+            end
+            
+            local ttl = flow.expires_at - now
+            if ttl > 0 then
+                redis.call('SET', key, cjson.encode(flow), 'EX', ttl)
+                return 1
+            end
+            return 0
+        "#;
+
+        let result: i64 = self
             .redis
-            .set(
-                slack_flow_key(request_id),
-                serde_json::to_string(&flow)?,
-                Some(fred::types::Expiration::EX(ttl)),
-                None,
-                false,
+            .eval(
+                script,
+                vec![slack_flow_key(request_id)],
+                vec![
+                    serde_json::to_string(&expected_state)?.trim_matches('"'),
+                    serde_json::to_string(&new_state)?.trim_matches('"'),
+                    dm_channel.as_deref().unwrap_or(""),
+                    dm_ts.as_deref().unwrap_or(""),
+                    &now().to_string(),
+                ],
             )
             .await
             .map_err(storage)?;
-        Ok(true)
+
+        Ok(result == 1)
     }
 
     async fn mark_slack_request_flow_nudged(&self, request_id: &str) -> Result<bool> {
-        // Use GET-check-SET with version check for atomicity
-        // A proper Redis implementation would use WATCH/MULTI/EXEC or Lua,
-        // but for simplicity we do optimistic locking here
-        let key = slack_flow_key(request_id);
-        let Some(mut flow) = self.get_slack_request_flow(request_id).await? else {
-            return Ok(false);
-        };
+        // Lua script for atomic compare-and-set on nudged flag
+        // Returns 1 if marked, 0 if already nudged or key doesn't exist
+        let script = r#"
+            local key = KEYS[1]
+            local now = tonumber(ARGV[1])
+            
+            local json = redis.call('GET', key)
+            if not json then
+                return 0
+            end
+            
+            local flow = cjson.decode(json)
+            if flow.nudged then
+                return 0
+            end
+            
+            flow.nudged = true
+            local ttl = flow.expires_at - now
+            if ttl > 0 then
+                redis.call('SET', key, cjson.encode(flow), 'EX', ttl)
+                return 1
+            end
+            return 0
+        "#;
 
-        // Already nudged - return false
-        if flow.nudged {
-            return Ok(false);
-        }
-
-        // Mark as nudged
-        flow.nudged = true;
-        let ttl = flow.expires_at - now();
-        let _: () = self
+        let result: i64 = self
             .redis
-            .set(
-                &key,
-                serde_json::to_string(&flow)?,
-                Some(fred::types::Expiration::EX(ttl)),
-                None,
-                false,
+            .eval(
+                script,
+                vec![slack_flow_key(request_id)],
+                vec![now().to_string()],
             )
             .await
             .map_err(storage)?;
 
-        // Note: This has a race condition between GET and SET.
-        // In production, use Redis Lua script or check the value again after SET.
-        // For the self-hosted case with typically one instance, this is acceptable.
-        Ok(true)
+        Ok(result == 1)
     }
 
     async fn find_slack_flows_needing_nudge(
@@ -436,46 +471,93 @@ impl Backend for RedisBackend {
 impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend {
     async fn put_workspace_install(
         &self,
-        _install: &quantum_share_server::slack::WorkspaceInstall,
+        install: &quantum_share_server::slack::WorkspaceInstall,
     ) -> quantum_share_server::backend::Result<()> {
+        let key = format!("slack:workspace:{}", install.team_id);
+        let value = serde_json::to_string(install)?;
+        
+        // Store with 10 year TTL (workspace installs persist until uninstall)
+        let _: () = self
+            .redis
+            .set(
+                key,
+                value,
+                Some(fred::types::Expiration::EX(315360000)), // ~10 years
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
         Ok(())
     }
 
     async fn get_workspace_install(
         &self,
-        _team_id: &str,
+        team_id: &str,
     ) -> quantum_share_server::backend::Result<Option<quantum_share_server::slack::WorkspaceInstall>>
     {
-        Ok(None)
+        let key = format!("slack:workspace:{}", team_id);
+        let json: Option<String> = self.redis.get(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
     }
 
     async fn delete_workspace_install(
         &self,
-        _team_id: &str,
+        team_id: &str,
     ) -> quantum_share_server::backend::Result<()> {
+        let key = format!("slack:workspace:{}", team_id);
+        let _: i64 = self.redis.del(key).await.map_err(storage)?;
         Ok(())
     }
 
     async fn mark_context_token_used(
         &self,
-        _nonce: &str,
+        nonce: &str,
     ) -> quantum_share_server::backend::Result<bool> {
-        Ok(true)
+        let key = format!("slack:nonce:{}", nonce);
+        // Atomic SET NX with 5 minute TTL - returns true only if the key didn't exist
+        let result: Option<String> = self
+            .redis
+            .set(
+                key,
+                "used",
+                Some(fred::types::Expiration::EX(300)), // 5 minutes
+                Some(fred::types::SetOptions::NX),
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(result.is_some())
     }
 
     async fn put_oauth_state(
         &self,
-        _state: &str,
-        _ttl_secs: i64,
+        state: &str,
+        ttl_secs: i64,
     ) -> quantum_share_server::backend::Result<()> {
+        let key = format!("slack:oauth:{}", state);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                "pending",
+                Some(fred::types::Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
         Ok(())
     }
 
     async fn verify_oauth_state(
         &self,
-        _state: &str,
+        state: &str,
     ) -> quantum_share_server::backend::Result<bool> {
-        Ok(true)
+        let key = format!("slack:oauth:{}", state);
+        // Atomic GETDEL - get the value and delete in one operation
+        let result: Option<String> = self.redis.getdel(key).await.map_err(storage)?;
+        Ok(result.is_some())
     }
 }
 
