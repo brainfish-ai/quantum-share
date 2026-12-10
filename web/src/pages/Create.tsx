@@ -9,6 +9,7 @@ import { parseAndClearSlackContext, verifySlackContext, postToSlack, type SlackC
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
+import { SlackButton } from '../components/SlackButton';
 import { Why } from '../components/Why';
 import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
 
@@ -31,8 +32,25 @@ export default function CreatePage({ mode }: { mode: Mode }) {
   return (
     <div className="space-y-10">
       <CreateForm key={mode} mode={mode} onCreated={setCreated} />
+      <SlackPromo />
       <Why />
     </div>
+  );
+}
+
+function SlackPromo() {
+  return (
+    <Card className="bg-muted border-line">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <h2 className="font-semibold text-ink">Share secrets from Slack</h2>
+          <p className="text-sm text-ink-subtle">
+            Use <code className="rounded bg-surface px-1.5 py-0.5 text-xs font-mono">/qshare</code> to encrypt and share directly from your workspace.
+          </p>
+        </div>
+        <SlackButton />
+      </div>
+    </Card>
   );
 }
 
