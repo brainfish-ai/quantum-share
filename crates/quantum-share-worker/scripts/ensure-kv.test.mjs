@@ -1,4 +1,4 @@
-// Run with: node --test scripts/
+// Run with: node --test scripts/*.test.mjs
 import assert from 'node:assert/strict';
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
