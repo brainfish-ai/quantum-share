@@ -898,10 +898,7 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                             let _ = slack_routes::send_slack_dm(
                                 &bot_token,
                                 &flow.recipient_slack_user_id,
-                                &format!(
-                                    "<@{}> sent you a secret",
-                                    flow.sender_slack_user_id
-                                ),
+                                &format!("<@{}> sent you a secret", flow.sender_slack_user_id),
                                 "Open secret",
                                 &open_url,
                             )
@@ -1044,10 +1041,7 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
                             let _ = slack_routes::send_slack_dm(
                                 &bot_token,
                                 &flow.sender_slack_user_id,
-                                &format!(
-                                    "<@{}> opened your secret",
-                                    flow.recipient_slack_user_id
-                                ),
+                                &format!("<@{}> opened your secret", flow.recipient_slack_user_id),
                                 "View conversation",
                                 &format!(
                                     "{}/requests",
