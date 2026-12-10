@@ -8,6 +8,7 @@ use axum::{
 };
 use bytes::Bytes;
 use fred::prelude::*;
+use futures::stream::TryStreamExt;
 use quantum_share_core::types::SecretMetadata;
 use quantum_share_server::{
     backend::{
@@ -354,33 +355,37 @@ impl Backend for RedisBackend {
         // Redis doesn't have native secondary index queries, so we scan keys
         // In production, this would be better with a proper index (e.g., via Redis Search)
         // For now, we scan slack:flow:* keys and filter in memory
-        let mut scan: fred::types::Scanner = self
-            .redis
-            .scan("slack:flow:*", Some(100), None)
-            .map_err(storage)?;
+        let mut scan_stream = self.redis.scan("slack:flow:*", Some(100), None);
         let mut flows = Vec::new();
-        while let Some(batch) = scan.next().await {
-            let keys: Vec<String> = batch.results().map_err(storage)?;
-            if keys.is_empty() {
-                continue;
-            }
-            let jsons: Vec<Option<String>> =
-                self.redis.mget(keys).await.map_err(storage)?;
-            for json in jsons.into_iter().flatten() {
-                if let Ok(flow) = serde_json::from_str::<quantum_share_core::types::SlackRequestFlow>(&json) {
-                    if !flow.nudged
-                        && flow.nudge_due_at.is_some()
-                        && flow.nudge_due_at.unwrap() <= now
-                        && (flow.state == quantum_share_core::types::SlackRequestState::Created
-                            || flow.state == quantum_share_core::types::SlackRequestState::SecretReady)
+        while let Some(mut page) = scan_stream.try_next().await.map_err(storage)? {
+            if let Some(keys) = page.take_results() {
+                let key_strings: Vec<String> =
+                    keys.into_iter().map(|k| k.as_str().to_string()).collect();
+                if key_strings.is_empty() {
+                    continue;
+                }
+                let jsons: Vec<Option<String>> =
+                    self.redis.mget(key_strings).await.map_err(storage)?;
+                for json in jsons.into_iter().flatten() {
+                    if let Ok(flow) =
+                        serde_json::from_str::<quantum_share_core::types::SlackRequestFlow>(&json)
                     {
-                        flows.push(flow);
-                        if flows.len() >= limit {
-                            return Ok(flows);
+                        if !flow.nudged
+                            && flow.nudge_due_at.is_some()
+                            && flow.nudge_due_at.unwrap() <= now
+                            && (flow.state == quantum_share_core::types::SlackRequestState::Created
+                                || flow.state
+                                    == quantum_share_core::types::SlackRequestState::SecretReady)
+                        {
+                            flows.push(flow);
+                            if flows.len() >= limit {
+                                return Ok(flows);
+                            }
                         }
                     }
                 }
             }
+            page.next();
         }
         Ok(flows)
     }

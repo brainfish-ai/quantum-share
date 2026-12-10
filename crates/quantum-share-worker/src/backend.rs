@@ -371,7 +371,11 @@ impl Backend for WorkerBackend {
         let flow = flow.clone();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             let mut init = RequestInit::new();
             init.with_method(Method::Post)
                 .with_body(Some(serde_json::to_string(&flow)?.into()));
@@ -388,14 +392,21 @@ impl Backend for WorkerBackend {
     fn get_slack_request_flow(
         &self,
         request_id: &str,
-    ) -> impl Future<Output = Result<Option<quantum_share_core::types::SlackRequestFlow>>> + Send {
+    ) -> impl Future<Output = Result<Option<quantum_share_core::types::SlackRequestFlow>>> + Send
+    {
         let env = self.env.clone();
         let request_id = request_id.to_string();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             let init = RequestInit::new();
-            let req = Request::new_with_init(&format!("https://fake-host/get?id={request_id}"), &init).map_err(storage)?;
+            let req =
+                Request::new_with_init(&format!("https://fake-host/get?id={request_id}"), &init)
+                    .map_err(storage)?;
             let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
             let status = res.status_code();
             if status == 404 {
@@ -421,7 +432,11 @@ impl Backend for WorkerBackend {
         let request_id = request_id.to_string();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             #[derive(serde::Serialize)]
             struct UpdateReq {
                 request_id: String,
@@ -431,15 +446,18 @@ impl Backend for WorkerBackend {
                 dm_ts: Option<String>,
             }
             let mut init = RequestInit::new();
-            init.with_method(Method::Post)
-                .with_body(Some(serde_json::to_string(&UpdateReq {
+            init.with_method(Method::Post).with_body(Some(
+                serde_json::to_string(&UpdateReq {
                     request_id,
                     expected_state,
                     new_state,
                     dm_channel,
                     dm_ts,
-                })?.into()));
-            let req = Request::new_with_init("https://fake-host/update_state", &init).map_err(storage)?;
+                })?
+                .into(),
+            ));
+            let req =
+                Request::new_with_init("https://fake-host/update_state", &init).map_err(storage)?;
             let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
             let status = res.status_code();
             if status != 200 {
@@ -458,10 +476,18 @@ impl Backend for WorkerBackend {
         let request_id = request_id.to_string();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             let mut init = RequestInit::new();
             init.with_method(Method::Post);
-            let req = Request::new_with_init(&format!("https://fake-host/mark_nudged?id={request_id}"), &init).map_err(storage)?;
+            let req = Request::new_with_init(
+                &format!("https://fake-host/mark_nudged?id={request_id}"),
+                &init,
+            )
+            .map_err(storage)?;
             do_stub.fetch_with_request(req).await.map_err(storage)?;
             Ok(())
         })
@@ -475,9 +501,17 @@ impl Backend for WorkerBackend {
         let env = self.env.clone();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             let init = RequestInit::new();
-            let req = Request::new_with_init(&format!("https://fake-host/find_needing_nudge?now={now}&limit={limit}"), &init).map_err(storage)?;
+            let req = Request::new_with_init(
+                &format!("https://fake-host/find_needing_nudge?now={now}&limit={limit}"),
+                &init,
+            )
+            .map_err(storage)?;
             let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
             let status = res.status_code();
             if status != 200 {
@@ -497,10 +531,18 @@ impl Backend for WorkerBackend {
         let token_nonce = token_nonce.to_string();
         sendable(async move {
             let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
-            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
             let mut init = RequestInit::new();
             init.with_method(Method::Post);
-            let req = Request::new_with_init(&format!("https://fake-host/consume_token?nonce={token_nonce}&ttl={ttl_seconds}"), &init).map_err(storage)?;
+            let req = Request::new_with_init(
+                &format!("https://fake-host/consume_token?nonce={token_nonce}&ttl={ttl_seconds}"),
+                &init,
+            )
+            .map_err(storage)?;
             let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
             let status = res.status_code();
             if status != 200 {

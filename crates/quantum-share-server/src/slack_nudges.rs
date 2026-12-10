@@ -30,12 +30,7 @@ struct NudgeResponse {
 
 /// Send one nudge to a Slack user in a DM thread
 #[cfg(not(target_arch = "wasm32"))]
-async fn send_nudge(
-    bot_token: &str,
-    channel: &str,
-    thread_ts: &str,
-    text: &str,
-) -> Result<()> {
+async fn send_nudge(bot_token: &str, channel: &str, thread_ts: &str, text: &str) -> Result<()> {
     let client = reqwest::Client::new();
     let response: NudgeResponse = client
         .post("https://slack.com/api/chat.postMessage")
@@ -54,14 +49,16 @@ async fn send_nudge(
         .json()
         .await
         .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
-    
+
     if !response.ok {
         return Err(ApiError::Unavailable(
             "slack_error",
-            response.error.unwrap_or_else(|| "failed to send nudge".into()),
+            response
+                .error
+                .unwrap_or_else(|| "failed to send nudge".into()),
         ));
     }
-    
+
     Ok(())
 }
 
@@ -73,26 +70,32 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
 ) -> Result<usize> {
     let now = backend.now();
     let flows = backend.find_slack_flows_needing_nudge(now, 50).await?;
-    
+
     if flows.is_empty() {
         return Ok(0);
     }
-    
+
     debug!("Processing {} nudges", flows.len());
     let mut sent = 0;
-    
+
     for flow in flows {
         // Mark as nudged first (idempotent)
-        if let Err(e) = backend.mark_slack_request_flow_nudged(&flow.request_id).await {
+        if let Err(e) = backend
+            .mark_slack_request_flow_nudged(&flow.request_id)
+            .await
+        {
             warn!("Failed to mark flow {} as nudged: {:?}", flow.request_id, e);
             continue;
         }
-        
+
         // Get workspace install
         let install = match backend.get_workspace_install(&flow.team_id).await {
             Ok(Some(i)) => i,
             Ok(None) => {
-                debug!("Workspace {} no longer installed, skipping nudge", flow.team_id);
+                debug!(
+                    "Workspace {} no longer installed, skipping nudge",
+                    flow.team_id
+                );
                 continue;
             }
             Err(e) => {
@@ -100,7 +103,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
-        
+
         // Decrypt bot token
         let bot_token = match crate::slack::decrypt_token(
             &install.encrypted_bot_token,
@@ -113,28 +116,38 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
-        
+
         // Send nudge based on state
         #[cfg(not(target_arch = "wasm32"))]
         {
             let result = match flow.state {
                 quantum_share_core::types::SlackRequestState::Created => {
                     // Nudge recipient to click "Receive securely"
-                    if let (Some(channel), Some(ts)) = (flow.recipient_dm_channel.as_ref(), flow.recipient_dm_ts.as_ref()) {
+                    if let (Some(channel), Some(ts)) = (
+                        flow.recipient_dm_channel.as_ref(),
+                        flow.recipient_dm_ts.as_ref(),
+                    ) {
                         send_nudge(
                             &bot_token,
                             channel,
                             ts,
-                            "👋 Reminder: Click the button above to securely receive your secret."
-                        ).await
+                            "👋 Reminder: Click the button above to securely receive your secret.",
+                        )
+                        .await
                     } else {
-                        debug!("Flow {} missing recipient DM info, skipping nudge", flow.request_id);
+                        debug!(
+                            "Flow {} missing recipient DM info, skipping nudge",
+                            flow.request_id
+                        );
                         continue;
                     }
                 }
                 quantum_share_core::types::SlackRequestState::SecretReady => {
                     // Nudge recipient to open the secret
-                    if let (Some(channel), Some(ts)) = (flow.recipient_dm_channel.as_ref(), flow.recipient_dm_ts.as_ref()) {
+                    if let (Some(channel), Some(ts)) = (
+                        flow.recipient_dm_channel.as_ref(),
+                        flow.recipient_dm_ts.as_ref(),
+                    ) {
                         // Generate new open token for the button
                         let expiry_secs = flow.expires_at - now;
                         let open_token = match sign_request_flow_token(
@@ -152,24 +165,34 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                             }
                         };
                         let open_url = format!("{}/request/open?token={}", public_url, open_token);
-                        
+
                         send_nudge(
                             &bot_token,
                             channel,
                             ts,
-                            &format!("👋 Reminder: Your secret is ready. Click here to view: {}", open_url)
-                        ).await
+                            &format!(
+                                "👋 Reminder: Your secret is ready. Click here to view: {}",
+                                open_url
+                            ),
+                        )
+                        .await
                     } else {
-                        debug!("Flow {} missing recipient DM info, skipping nudge", flow.request_id);
+                        debug!(
+                            "Flow {} missing recipient DM info, skipping nudge",
+                            flow.request_id
+                        );
                         continue;
                     }
                 }
                 _ => {
-                    debug!("Flow {} in state {:?}, no nudge needed", flow.request_id, flow.state);
+                    debug!(
+                        "Flow {} in state {:?}, no nudge needed",
+                        flow.request_id, flow.state
+                    );
                     continue;
                 }
             };
-            
+
             match result {
                 Ok(()) => {
                     debug!("Sent nudge for flow {}", flow.request_id);
@@ -181,6 +204,6 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
             }
         }
     }
-    
+
     Ok(sent)
 }

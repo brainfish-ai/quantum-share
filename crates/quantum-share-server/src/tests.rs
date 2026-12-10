@@ -255,7 +255,8 @@ impl Backend for MemoryBackend {
         if m.consumed_tokens.contains_key(token_nonce) {
             Ok(false)
         } else {
-            m.consumed_tokens.insert(token_nonce.to_string(), now + ttl_seconds);
+            m.consumed_tokens
+                .insert(token_nonce.to_string(), now + ttl_seconds);
             Ok(true)
         }
     }
