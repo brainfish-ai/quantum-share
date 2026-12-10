@@ -78,7 +78,7 @@ test.describe('Slack request flow with hooks', () => {
     await expect(page.getByRole('heading', { name: 'Invalid link' }).first()).toBeVisible();
   });
 
-  test('replay token is rejected', async ({ page, request }) => {
+  test('replay token is rejected', async ({ request }) => {
     // Create a request with a fake slack token header
     const fakeToken = 'test.fake.token.12345';
     
