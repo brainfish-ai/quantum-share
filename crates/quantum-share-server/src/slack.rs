@@ -423,8 +423,11 @@ pub mod router_support {
             -> impl Future<Output = Result<bool>> + Send;
 
         /// Store OAuth state parameter with TTL (for CSRF protection)
-        fn put_oauth_state(&self, state: &str, ttl_secs: i64)
-            -> impl Future<Output = Result<()>> + Send;
+        fn put_oauth_state(
+            &self,
+            state: &str,
+            ttl_secs: i64,
+        ) -> impl Future<Output = Result<()>> + Send;
 
         /// Verify and consume OAuth state (single-use)
         fn verify_oauth_state(&self, state: &str) -> impl Future<Output = Result<bool>> + Send;

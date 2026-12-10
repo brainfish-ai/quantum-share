@@ -329,10 +329,7 @@ mod tests {
                 Ok(None)
             }
 
-            async fn delete_workspace_install(
-                &self,
-                _team_id: &str,
-            ) -> crate::backend::Result<()> {
+            async fn delete_workspace_install(&self, _team_id: &str) -> crate::backend::Result<()> {
                 Ok(())
             }
 
@@ -409,10 +406,7 @@ mod tests {
                 Ok(None)
             }
 
-            async fn delete_workspace_install(
-                &self,
-                _team_id: &str,
-            ) -> crate::backend::Result<()> {
+            async fn delete_workspace_install(&self, _team_id: &str) -> crate::backend::Result<()> {
                 Ok(())
             }
 

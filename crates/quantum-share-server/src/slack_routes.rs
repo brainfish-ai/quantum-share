@@ -86,7 +86,8 @@ pub async fn install_page<B: SlackBackend>(
     // HTML-escape the OAuth URL for safe interpolation
     let escaped_oauth_url = html_escape::encode_text(&oauth_url);
 
-    let html = format!(r##"<!DOCTYPE html>
+    let html = format!(
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -201,9 +202,15 @@ pub async fn install_page<B: SlackBackend>(
         Learn more: <a href="/security">/security</a>
     </div>
 </body>
-</html>"##, escaped_oauth_url);
+</html>"##,
+        escaped_oauth_url
+    );
 
-    Ok((StatusCode::OK, [("content-type", "text/html; charset=utf-8")], html))
+    Ok((
+        StatusCode::OK,
+        [("content-type", "text/html; charset=utf-8")],
+        html,
+    ))
 }
 
 // OAuth callback handler is implemented per-backend (Worker vs self-hosted)
