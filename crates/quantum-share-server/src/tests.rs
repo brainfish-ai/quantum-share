@@ -212,12 +212,15 @@ impl Backend for MemoryBackend {
         Ok(true)
     }
 
-    async fn mark_slack_request_flow_nudged(&self, request_id: &str) -> Result<()> {
+    async fn mark_slack_request_flow_nudged(&self, request_id: &str) -> Result<bool> {
         let mut m = self.inner.lock().unwrap();
         if let Some(flow) = m.slack_flows.get_mut(request_id) {
-            flow.nudged = true;
+            if !flow.nudged {
+                flow.nudged = true;
+                return Ok(true);
+            }
         }
-        Ok(())
+        Ok(false)
     }
 
     async fn find_slack_flows_needing_nudge(

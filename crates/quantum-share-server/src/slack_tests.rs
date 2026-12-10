@@ -610,8 +610,8 @@ mod tests {
         async fn mark_slack_request_flow_nudged(
             &self,
             _request_id: &str,
-        ) -> crate::backend::Result<()> {
-            Ok(())
+        ) -> crate::backend::Result<bool> {
+            Ok(false)
         }
 
         async fn find_slack_flows_needing_nudge(

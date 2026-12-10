@@ -471,7 +471,7 @@ impl Backend for WorkerBackend {
     fn mark_slack_request_flow_nudged(
         &self,
         request_id: &str,
-    ) -> impl Future<Output = Result<()>> + Send {
+    ) -> impl Future<Output = Result<bool>> + Send {
         let env = self.env.clone();
         let request_id = request_id.to_string();
         sendable(async move {
@@ -488,8 +488,13 @@ impl Backend for WorkerBackend {
                 &init,
             )
             .map_err(storage)?;
-            do_stub.fetch_with_request(req).await.map_err(storage)?;
-            Ok(())
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to mark nudged"));
+            }
+            let marked: bool = res.json().await.map_err(storage)?;
+            Ok(marked)
         })
     }
 

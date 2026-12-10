@@ -169,8 +169,8 @@ mod request_flow_tests {
             Ok(false)
         }
 
-        async fn mark_slack_request_flow_nudged(&self, _request_id: &str) -> Result<()> {
-            Ok(())
+        async fn mark_slack_request_flow_nudged(&self, _request_id: &str) -> Result<bool> {
+            Ok(false)
         }
 
         async fn find_slack_flows_needing_nudge(

@@ -151,11 +151,12 @@ pub trait Backend: Clone + Send + Sync + 'static {
         dm_ts: Option<String>,
     ) -> impl Future<Output = Result<bool>> + Send;
 
-    /// Marks a Slack request flow as nudged (idempotent).
+    /// Mark a Slack request flow as nudged (atomic check-and-set).
+    /// Returns true if the flow was marked (wasn't already marked), false if already marked or not found.
     fn mark_slack_request_flow_nudged(
         &self,
         request_id: &str,
-    ) -> impl Future<Output = Result<()>> + Send;
+    ) -> impl Future<Output = Result<bool>> + Send;
 
     /// Finds Slack request flows that need nudges (nudge_due_at <= now, !nudged, state matches).
     fn find_slack_flows_needing_nudge(

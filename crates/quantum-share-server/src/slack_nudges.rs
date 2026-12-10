@@ -133,12 +133,21 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
             continue;
         }
 
-        // Mark as nudged first (idempotent)
-        if let Err(e) = backend
+        // Mark as nudged first (atomic check-and-set)
+        let marked = match backend
             .mark_slack_request_flow_nudged(&flow.request_id)
             .await
         {
-            warn!("Failed to mark flow {} as nudged: {:?}", flow.request_id, e);
+            Ok(marked) => marked,
+            Err(e) => {
+                warn!("Failed to mark flow {} as nudged: {:?}", flow.request_id, e);
+                continue;
+            }
+        };
+
+        // If already marked by another process, skip this flow
+        if !marked {
+            debug!("Flow {} already nudged by another process", flow.request_id);
             continue;
         }
 

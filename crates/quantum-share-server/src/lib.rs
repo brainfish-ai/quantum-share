@@ -12,10 +12,11 @@ pub mod slack_nudges;
 pub mod slack_routes;
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
 mod slack_request_flow_tests;
+#[cfg(test)]
+mod slack_tests;
+#[cfg(test)]
+mod tests;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
