@@ -131,6 +131,7 @@ fn is_private(path: &str) -> bool {
 }
 
 #[event(scheduled)]
+#[allow(unused_must_use)]
 pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) -> worker::Result<()> {
     // Process Slack request flow nudges every 5 minutes
     let backend = WorkerBackend::new(env.clone());
