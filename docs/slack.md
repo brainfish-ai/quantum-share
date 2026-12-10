@@ -4,7 +4,7 @@ Quantum Share can be installed as a Slack app to share secrets directly from Sla
 
 **Supported Deployments:**
 - Cloudflare Worker (`quantum-share-worker`) - full support
-- Self-hosted API (`quantum-share-api`) - full support with environment variables and background tasks
+- Self-hosted API (`quantum-share-api`) - **NOT YET SUPPORTED** (Redis backend incomplete)
 
 ## Security Note: Link Sharing Transit
 
