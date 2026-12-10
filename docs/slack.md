@@ -21,13 +21,36 @@ Quantum Share can be installed as a Slack app, letting teams share secrets secur
 
 ## How it works
 
-1. **Share a secret**: `/qshare` or `/qshare @user` opens the web app in your browser where you encrypt before upload. After creating the one-time link, you have two options:
-   - **Post to Slack** (default): The app posts the link to the channel or DM for you. The complete URL including the key fragment passes through Slack and our server in transit (see "Security Note: Posted Links" above).
-   - **Copy link instead**: Copy the link manually and paste it yourself. This way, nothing but your own browser touches the key — it never transits through our server or Slack beyond the ciphertext stored at rest.
+### Request Flow (Primary)
 
-2. **Request a secret**: `/qshare request @user` creates a post-quantum request (ML-KEM-768 + X25519). Your browser generates and keeps the private key. The other person's browser encrypts their reply to your public key.
+**When you mention a user: `/qshare @user`**
 
-3. **Help**: `/qshare help` explains the commands.
+This DM-based flow ensures no usable key ever passes through Slack or our server:
+
+1. **Bot DMs the recipient** with a "Receive securely" button
+2. **Recipient clicks button** → Opens web app → Browser generates ML-KEM-768 + X25519 keypair → Private key stays in browser (sessionStorage or IndexedDB) → Server stores only public key
+3. **Bot DMs the sender** "@user is ready" with compose button
+4. **Sender clicks button** → Opens web app → Browser encrypts to recipient's public key → Server stores only ciphertext
+5. **Bot DMs the recipient** "Your secret is ready" with open button
+6. **Recipient clicks button** → Opens web app → Browser decrypts with stored private key
+
+**Nudges**: If recipient hasn't clicked "Receive" (step 2) or hasn't opened the secret (step 5) after 2 hours (or half the expiry, whichever is shorter), the bot sends ONE reminder threaded on the original DM.
+
+**Receipts**: Bot DMs sender when recipient opens the secret or when it expires unopened.
+
+### Link Sharing (Secondary - "Share a link instead")
+
+**For channel posts or when you prefer link sharing:**
+
+`/qshare` (without @mention) opens the web app where you encrypt before upload. After creating the link, choose:
+- **Post to Slack**: Bot posts the link to the channel. The complete URL including key fragment passes through Slack and our server in transit (see "Security Note: Posted Links").
+- **Copy link instead**: Manual paste. Key never transits through Slack or server beyond the ciphertext at rest.
+
+### Commands
+
+- `/qshare @user` - Request flow (primary)
+- `/qshare` - Link sharing flow  
+- `/qshare help` - Show help
 
 ## Security
 
@@ -52,6 +75,41 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 - **Slack link unfurling is disabled.** When the app posts a secret link to Slack, it sets `unfurl_links: false` and `unfurl_media: false` in the `chat.postMessage` call. This prevents Slack from fetching and previewing the link, which would open and burn a one-time secret before the recipient sees it.
 
 - **Self-hosted fonts for CSP compliance.** The `/slack` installation page uses self-hosted Geist and Fraunces fonts (served from `/fonts/`) instead of external CDNs, so it complies with the site's Content Security Policy (`font-src 'self'`) without weakening it.
+
+## Threat Model: Request Flow
+
+The DM-based request flow provides stronger security guarantees than link sharing:
+
+**What passes through Slack and our server:**
+- Signed, single-use, purpose-bound tokens (5min expiry for slash command, 24h default for DM buttons)
+- Request metadata (sender/recipient user IDs, team ID, flow state)
+- Public key (ML-KEM-768 + X25519) - recipient's browser generates this, server stores it
+- Ciphertext encrypted to recipient's public key
+
+**What stays in the browser:**
+- Private key (recipient's browser generates and stores it; never transmitted)
+- Plaintext secret (sender encrypts before upload; recipient decrypts after download)
+- Passphrases (if added)
+
+**Attack scenarios:**
+
+1. **Compromised server**: Can see public keys and ciphertext, but cannot decrypt without the recipient's private key (which never leaves their browser).
+
+2. **Compromised Slack**: DM messages contain only buttons with signed tokens. Tokens are single-use and expire. No plaintext or keys transit through Slack messages.
+
+3. **Token replay**: Tokens are consumed atomically on first use. Replaying a captured token returns 403.
+
+4. **Token forgery**: Tokens are HMAC-SHA256 signed with server's signing secret. Forged tokens fail signature verification.
+
+5. **Wrong recipient**: Each token is bound to its purpose (Receive/Compose/Open) and user ID. Using a token for the wrong purpose or as the wrong user returns 403.
+
+6. **Link in Slack history**: There are no complete secret links in DM history. Buttons contain only single-use tokens that redirect to the web app. The web app holds the state machine (Created → RecipientReady → SecretReady → Opened/Expired).
+
+7. **Nudge spam**: Each flow can be nudged exactly once (idempotent marking). Nudges are threaded on the original DM and contain no key material.
+
+**Comparison to link sharing:**
+- Link sharing: Complete URL (including key fragment) passes through Slack and server when posted.
+- Request flow: Private key never leaves recipient's browser. Server and Slack see only public key and ciphertext.
 
 ## What Slack can see
 
@@ -79,7 +137,8 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 Go to https://share.brainfish.ai/slack and click "Add to Slack". The app requests these permissions:
 
 - `commands` — to register `/qshare`
-- `chat:write` — to post the link on your behalf after you encrypt
+- `chat:write` — to post messages (DMs for request flow, channel posts for link sharing)
+- `im:write` — to open DM channels for the request flow
 - `users:read` — to look up user names for DMs
 
 ### For self-hosters
@@ -125,7 +184,21 @@ npx wrangler kv namespace create SLACK_NONCES --env production
 
 Each command outputs a namespace ID. Put those IDs in `wrangler.jsonc` where it says `REPLACE_WITH_PROD_WORKSPACES_ID` and `REPLACE_WITH_PROD_NONCES_ID` (and the staging equivalents).
 
-#### 4. Deploy
+#### 4. Configure cron trigger for nudges
+
+Add a cron trigger to `wrangler.jsonc` to process nudges every 5 minutes:
+
+```jsonc
+{
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
+}
+```
+
+This runs the scheduled event handler which sends reminder DMs when recipients haven't acted on request flows.
+
+#### 5. Deploy
 
 ```bash
 npx wrangler deploy --env production
@@ -161,10 +234,13 @@ All endpoints verify Slack's request signature and timestamp before processing (
 | --- | --- |
 | `GET /slack` | Installation page with "Add to Slack" button (self-hosted fonts for CSP compliance) |
 | `GET /slack/oauth/callback` | OAuth redirect; exchanges code for access token and stores encrypted bot token |
-| `POST /slack/command` | Handles `/qshare` slash command |
+| `POST /slack/command` | Handles `/qshare` slash command; initiates request flow or link sharing flow |
 | `POST /slack/events` | Receives `app_uninstalled` and `tokens_revoked` events; deletes workspace data |
 | `POST /slack/verify` | Verifies a signed context token and returns its workspace/user/target info (used by the web app to show Slack context) |
 | `POST /slack/post` | Posts a secret link to Slack on behalf of a user (verifies and consumes single-use context token, never logs the link) |
+| `GET /request/receive` | Recipient clicks "Receive securely"; verifies single-use token, redirects to request creation page |
+| `GET /request/compose` | Sender clicks compose button after recipient is ready; verifies token, redirects to upload page |
+| `GET /request/open` | Recipient clicks to open secret; verifies token, redirects to view page for decryption |
 
 ## Uninstalling
 
