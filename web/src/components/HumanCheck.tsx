@@ -36,17 +36,20 @@ export function useHumanCheck(siteKey: string | null | undefined, forceInteracti
   useEffect(() => {
     if (!siteKey || !box.current) return;
     
-    // Switch to managed mode if forceInteractive is true and we're still in invisible mode
+    // Determine target mode
     const targetMode = forceInteractive ? 'always' : 'interaction-only';
+    
+    // If widget exists and mode hasn't changed, do nothing
+    if (widget.current && targetMode === currentMode) return;
+    
+    // Mode changed: remove old widget and re-render in new mode
     if (widget.current && targetMode !== currentMode) {
-      // Re-render widget in the new mode
       window.turnstile?.remove(widget.current);
       widget.current = undefined;
       token.current = null;
     }
     
-    if (widget.current) return; // Already have a widget in the correct mode
-    
+    // Render widget in target mode
     let live = true;
     const settle = (t: string | null) => {
       token.current = t;
@@ -74,7 +77,7 @@ export function useHumanCheck(siteKey: string | null | undefined, forceInteracti
       if (widget.current) window.turnstile?.remove(widget.current);
       widget.current = undefined;
     };
-  }, [siteKey, forceInteractive, currentMode]);
+  }, [siteKey, forceInteractive]); // Removed currentMode from deps to prevent double render
 
   async function headers(): Promise<Record<string, string>> {
     if (!siteKey) return {};

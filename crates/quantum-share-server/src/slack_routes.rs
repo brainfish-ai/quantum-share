@@ -436,6 +436,7 @@ struct SlackChannel {
 }
 
 /// Verified context information needed for posting to Slack
+#[derive(Debug)]
 pub struct VerifiedSlackContext {
     pub bot_token: String,
     pub channel: Option<String>,
@@ -447,6 +448,8 @@ pub struct VerifiedSlackContext {
 ///
 /// SECURITY: This function never logs the token, link, or any URL parts including fragments.
 /// Errors log only generic codes.
+/// 
+/// Defence in depth: refuses to post secrets that don't have requires_human_check set.
 pub async fn post_to_slack_shared<B: SlackBackend>(
     state: SlackState<B>,
     payload: PostToSlackRequest,
@@ -463,6 +466,29 @@ pub async fn post_to_slack_shared<B: SlackBackend>(
         return Err(ApiError::Forbidden(
             "token_used",
             "token already used".into(),
+        ));
+    }
+
+    // Extract secret ID from link (defence in depth: verify requires_human_check is set)
+    // Link format: https://host/s/{id}#{key}
+    let secret_id = payload
+        .link
+        .split("/s/")
+        .nth(1)
+        .and_then(|s| s.split('#').next())
+        .ok_or_else(|| ApiError::BadRequest("invalid_link", "malformed secret link".into()))?;
+    
+    // Verify the secret has requires_human_check
+    let meta = state
+        .backend
+        .secret_metadata(secret_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    
+    if !meta.requires_human_check {
+        return Err(ApiError::Forbidden(
+            "requires_human_check_missing",
+            "this secret was not created with slack_post_intended and cannot be posted to Slack".into(),
         ));
     }
 

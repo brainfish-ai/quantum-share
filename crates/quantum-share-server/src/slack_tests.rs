@@ -349,6 +349,13 @@ mod tests {
             async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
                 Ok(self.states.lock().await.remove(state).is_some())
             }
+            
+            async fn secret_metadata(
+                &self,
+                _id: &str,
+            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+                Ok(None)
+            }
         }
 
         let backend = TestBackend {
@@ -426,6 +433,13 @@ mod tests {
             async fn verify_oauth_state(&self, state: &str) -> crate::backend::Result<bool> {
                 Ok(self.states.lock().await.remove(state).is_some())
             }
+            
+            async fn secret_metadata(
+                &self,
+                _id: &str,
+            ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+                Ok(None)
+            }
         }
 
         let backend = TestBackend {
@@ -443,6 +457,9 @@ mod tests {
             tokio::sync::Mutex<std::collections::HashMap<String, crate::slack::WorkspaceInstall>>,
         >,
         used_tokens: std::sync::Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>,
+        secrets: std::sync::Arc<
+            tokio::sync::Mutex<std::collections::HashMap<String, quantum_share_core::types::SecretMetadata>>,
+        >,
     }
 
     impl TestBackendWithTokens {
@@ -454,7 +471,28 @@ mod tests {
                 used_tokens: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashSet::new(),
                 )),
+                secrets: std::sync::Arc::new(tokio::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
             }
+        }
+        
+        async fn create_secret_without_human_check(&self, id: &str) {
+            use quantum_share_core::types::{EncryptionMode, SecretMetadata};
+            let meta = SecretMetadata {
+                id: id.to_string(),
+                retrieval_token_hash: Some("test-hash".to_string()),
+                mode: EncryptionMode::Pqc,
+                created_at: 1700000000,
+                expires_at: 9999999999,
+                one_time: true,
+                is_file: false,
+                file_name: None,
+                file_size: None,
+                has_passphrase: false,
+                requires_human_check: false, // This is the key: no human check
+            };
+            self.secrets.lock().await.insert(id.to_string(), meta);
         }
     }
 
@@ -503,6 +541,13 @@ mod tests {
 
         async fn verify_oauth_state(&self, _state: &str) -> crate::backend::Result<bool> {
             Ok(true)
+        }
+        
+        async fn secret_metadata(
+            &self,
+            id: &str,
+        ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+            Ok(self.secrets.lock().await.get(id).cloned())
         }
     }
 
@@ -781,5 +826,59 @@ mod tests {
         };
         let result = post_to_slack_shared(state, post_req).await;
         assert!(result.is_err(), "Post with wrong team should fail");
+    }
+
+    #[tokio::test]
+    async fn test_post_refuses_secret_without_requires_human_check() {
+        use crate::slack::{create_context_token, encrypt_token, WorkspaceInstall};
+        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest, SlackState};
+        use std::sync::Arc;
+
+        let config = test_config();
+        let backend = TestBackendWithTokens::new();
+
+        // Setup workspace
+        let team_id = "T123";
+        let bot_token = "xoxb-test-token";
+        let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
+        let install = WorkspaceInstall {
+            team_id: team_id.to_string(),
+            team_name: "Test Team".to_string(),
+            bot_user_id: "U123BOT".to_string(),
+            encrypted_bot_token: encrypted,
+            installed_at: 1700000000,
+        };
+        backend.put_workspace_install(&install).await.unwrap();
+
+        // Create a secret WITHOUT requires_human_check (slack_post_intended not set)
+        let secret_id = "test-secret-no-human-check";
+        backend.create_secret_without_human_check(secret_id).await;
+
+        let state = SlackState {
+            backend,
+            config: Arc::new(config.clone()),
+            public_url: "https://test.example.com".to_string(),
+        };
+
+        // Create valid context token and try to post
+        let token =
+            create_context_token(&config, team_id, "U123", Some("C456".to_string())).unwrap();
+        
+        let post_req = PostToSlackRequest {
+            token,
+            link: format!("https://example.com/s/{}#key", secret_id),
+        };
+
+        let result = post_to_slack_shared(state, post_req).await;
+        assert!(
+            result.is_err(),
+            "Posting secret without requires_human_check should fail"
+        );
+        let err = result.unwrap_err();
+        assert!(
+            matches!(err, crate::error::ApiError::Forbidden(code, _) if code == "requires_human_check_missing"),
+            "Expected Forbidden error with requires_human_check_missing, got {:?}",
+            err
+        );
     }
 }
