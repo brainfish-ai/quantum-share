@@ -21,4 +21,28 @@ test.describe('Turnstile @desktop-only', () => {
     expect(res.status()).toBe(403);
     expect((await res.json()).error).toBe('turnstile_failed');
   });
+
+  test('Slack-created secrets require Turnstile to open', async ({ page, request }) => {
+    // Create a Slack-posted secret (requires_human_check: true)
+    const secret = rawSecret();
+    const res = await request.post('/api/secrets', {
+      data: { ...secret.body, slack_post_intended: true },
+      headers: { 'cf-turnstile-response': 'mock-token-for-create' },
+    });
+    expect(res.ok()).toBeTruthy();
+    const { id } = await res.json();
+    const link = `${await page.evaluate(() => window.location.origin)}/s/${id}#${secret.key}`;
+
+    // Open the secret page
+    await page.goto(link);
+    await page.waitForLoadState('networkidle');
+
+    // Turnstile widget should be present (invisible or managed mode)
+    const turnstile = page.locator('[id^=cf-turnstile]');
+    await expect(turnstile).toBeVisible({ timeout: 5000 });
+    
+    // Widget iframe should load
+    const iframe = turnstile.locator('iframe');
+    await expect(iframe).toBeVisible();
+  });
 });
