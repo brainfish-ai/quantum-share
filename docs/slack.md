@@ -23,18 +23,20 @@ The key fragment travels in the URL for all Slack-posted links. This is by desig
 
 **When you mention a user: `/qshare @user`**
 
-This DM-based flow ensures no usable key ever passes through Slack or our server:
+This DM-based flow uses post-quantum encryption where only the recipient's browser holds the decryption key:
 
-1. **Bot DMs the recipient** with a "Receive securely" button
+1. **Bot DMs the recipient** with a "Receive securely" button containing a signed 24-hour token
 2. **Recipient clicks button** → Opens web app → Browser generates ML-KEM-768 + X25519 keypair → Private key stays in browser → Server stores only public key
-3. **Bot DMs the sender** "@user is ready" with compose button
-4. **Sender clicks button** → Opens web app → Browser encrypts to recipient's public key → Server stores only ciphertext
-5. **Bot DMs the recipient** "Your secret is ready" with open button
-6. **Recipient clicks button** → Opens web app → Browser decrypts with stored private key
+3. **Bot DMs the sender** "@user is ready" with a "Send secret" button containing a signed 24-hour token
+4. **Sender clicks button** → Opens web app with recipient's public key fingerprint → Sender's browser encrypts to recipient's public key → Server stores only ciphertext
+5. **Bot DMs the recipient** "Your secret is ready" with "Open secret" button containing a signed 24-hour token
+6. **Recipient clicks button** → Opens web app → Recipient's browser decrypts with its stored private key → Secret is burned (deleted from server) after opening
 
-**Nudges**: If recipient hasn't acted after 2 hours (or half the expiry, whichever is shorter), the bot sends ONE reminder threaded on the original DM.
+**Security verification**: Both pages show a short safety code (derived from the recipient's public key fingerprint). The sender and recipient should verify they see the same code. This protects against man-in-the-middle attacks even if the server is compromised.
 
-**Receipts**: Bot DMs sender when recipient opens the secret or when it expires unopened.
+**Nudges**: If the recipient hasn't clicked "Receive securely" after 2 hours (or half the expiry, whichever is shorter), the bot sends ONE reminder threaded on the original DM. If the secret is ready but unopened, the recipient gets ONE reminder with a fresh "Open secret" button.
+
+**Receipts**: Bot DMs the sender when the recipient opens the secret or when it expires unopened.
 
 ### Link Sharing (Secondary - "Share a link instead")
 
@@ -78,36 +80,56 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 
 The DM-based request flow provides stronger security guarantees than link sharing:
 
-**What passes through Slack and our server:**
+**What Slack and our server can see:**
 - Signed, single-use, purpose-bound tokens (5min expiry for slash command, 24h default for DM buttons)
-- Request metadata (sender/recipient user IDs, team ID, flow state)
-- Public key (ML-KEM-768 + X25519) - recipient's browser generates this, server stores it
+- Request metadata (sender/recipient user IDs, Slack team ID, flow state)
+- Recipient's public key (ML-KEM-768 + X25519) - generated in recipient's browser
+- Public key fingerprint - **relayed via our bot** to the sender's browser for verification
 - Ciphertext encrypted to recipient's public key
 
-**What stays in the browser:**
-- Private key (recipient's browser generates and stores it; never transmitted)
-- Plaintext secret (sender encrypts before upload; recipient decrypts after download)
+**What only the recipient's browser knows:**
+- Private key (generated in recipient's browser; never transmitted anywhere)
+- Plaintext secret (sender encrypts it before upload; recipient decrypts it after download)
 - Passphrases (if added)
+
+**Security guarantees:**
+
+1. **End-to-end encryption**: Only the recipient's browser can decrypt the secret. The server and Slack see only ciphertext.
+
+2. **Post-quantum security**: Uses X-Wing (ML-KEM-768 + X25519) so the secret stays private even if someone records it now and tries to decrypt it later with a quantum computer.
+
+3. **Safety code verification**: The sender and recipient both see an 8-character code derived from the recipient's public key fingerprint. **Important**: The fingerprint is relayed through our server and bot, so if you don't trust the server operator, compare the safety codes via another channel (like a voice call) before the sender replies.
+
+4. **Protection against key tampering**: If someone (including a malicious server) swaps the recipient's public key, the safety codes won't match. The sender will see a different code than the recipient, exposing the attack.
+
+5. **Limited trust in server**: Our server cannot read the secret, but it could replace the recipient's public key with its own. The safety code detects this IF both users compare it out-of-band. If they don't compare it, a malicious server operator could mount a man-in-the-middle attack.
 
 **Attack scenarios:**
 
-1. **Compromised server**: Can see public keys and ciphertext, but cannot decrypt without the recipient's private key (which never leaves their browser).
+1. **Compromised server**: Can see public keys and ciphertext, but cannot decrypt without the recipient's private key. Could attempt to replace the public key with its own (detected if users compare safety codes).
 
-2. **Compromised Slack**: DM messages contain only buttons with signed tokens. Tokens are single-use and expire. No plaintext or keys transit through Slack messages.
+2. **Compromised Slack**: DM messages contain only buttons with signed tokens. Tokens are single-use and expire after 24 hours. No plaintext or private keys transit through Slack messages.
 
-3. **Token replay**: Tokens are consumed atomically on first use. Replaying a captured token returns 403.
+3. **Token replay**: Tokens are consumed atomically on first use. Replaying a captured token is detected and redirects to `/expired?reason=used`.
 
-4. **Token forgery**: Tokens are HMAC-SHA256 signed with server's signing secret. Forged tokens fail signature verification.
+4. **Token forgery**: Tokens are HMAC-SHA256 signed with server's signing secret. Forged tokens fail signature verification and redirect to `/expired?reason=invalid`.
 
-5. **Wrong recipient**: Each token is bound to its purpose (Receive/Compose/Open) and user ID. Using a token for the wrong purpose or as the wrong user returns 403.
+5. **Wrong recipient**: Each token is bound to its purpose (Receive/Compose/Open) and Slack user ID. Using a token for the wrong purpose or as the wrong user redirects to `/expired?reason=invalid`.
 
 6. **Link in Slack history**: There are no complete secret links in DM history. Buttons contain only single-use tokens that redirect to the web app.
 
-7. **Nudge spam**: Each flow can be nudged exactly once. Nudges are threaded on the original DM and contain no key material.
+7. **Nudge spam**: Each flow can be nudged exactly once, 2 hours after the last action (or half the expiry time, whichever is shorter). Nudges are threaded on the original DM and contain no key material.
+
+8. **Automated secret collection**: Replies via Slack request flow require passing Turnstile + motorprint bot detection before the secret can be collected. This prevents automated scrapers from burning secrets through the Slack bot.
 
 **Comparison to link sharing:**
-- Link sharing: Complete URL (including key fragment) passes through Slack and server when posted.
-- Request flow: Private key never leaves recipient's browser. Server and Slack see only public key and ciphertext.
+- Link sharing: Complete URL (including key fragment) passes through Slack and server when posted. Anyone with the URL can open the secret.
+- Request flow: Private key never leaves recipient's browser. Server and Slack see only public key and ciphertext. Only the specific recipient's browser can decrypt it.
+
+**Honest assessment:**
+- Against network eavesdroppers or leaked databases: Very strong protection (end-to-end encrypted, post-quantum secure)
+- Against stored-key tampering by third parties: Protected (safety code detects swapped keys)
+- Against a malicious server operator: Protected IF the sender and recipient compare safety codes out-of-band (e.g., via voice call). If they don't compare codes, a malicious operator could intercept the secret by replacing the recipient's public key with their own.
 
 ## Installing the app
 
