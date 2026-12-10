@@ -175,6 +175,9 @@ jobs:
       - name: Start mock Resend
         run: node web/e2e/mock-resend.mjs > resend.log 2>&1 &
 
+      - name: Start mock Slack
+        run: node web/e2e/mock-slack.mjs > slack.log 2>&1 &
+
       - name: Start API
         env:
           REDIS_URL: redis://127.0.0.1:6379
@@ -191,6 +194,7 @@ jobs:
           SLACK_CLIENT_SECRET: test_client_secret
           SLACK_SIGNING_SECRET: test_signing_secret_32chars_long
           SLACK_TOKEN_ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          SLACK_API_BASE_URL: http://127.0.0.1:4011/api
         run: |
           ./target/debug/quantum-share-api > api.log 2>&1 &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:3000/health && exit 0; sleep 1; done
@@ -268,6 +272,7 @@ jobs:
         working-directory: crates/quantum-share-worker
         run: |
           node ../../web/e2e/mock-resend.mjs > ../../resend.log 2>&1 &
+          node ../../web/e2e/mock-slack.mjs > ../../slack.log 2>&1 &
           # Local R2, Durable Objects and rate limits, simulated by Miniflare.
           npx wrangler dev --port 8787 --ip 127.0.0.1 \
             --var PUBLIC_URL:http://127.0.0.1:8787 \
@@ -275,6 +280,7 @@ jobs:
             --var SLACK_CLIENT_ID:test_client_id --var SLACK_CLIENT_SECRET:test_client_secret \
             --var SLACK_SIGNING_SECRET:test_signing_secret_32chars_long \
             --var SLACK_TOKEN_ENCRYPTION_KEY:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            --var SLACK_API_BASE_URL:http://127.0.0.1:4011/api \
             > ../../wrangler.log 2>&1 &
           # A second instance with Cloudflare's always-pass Turnstile test keys.
           npx wrangler dev --port 8788 --ip 127.0.0.1 --inspector-port 9330 \
@@ -284,6 +290,7 @@ jobs:
             --var SLACK_CLIENT_ID:test_client_id --var SLACK_CLIENT_SECRET:test_client_secret \
             --var SLACK_SIGNING_SECRET:test_signing_secret_32chars_long \
             --var SLACK_TOKEN_ENCRYPTION_KEY:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            --var SLACK_API_BASE_URL:http://127.0.0.1:4011/api \
             > ../../wrangler-turnstile.log 2>&1 &
           for port in 8787 8788; do
             for _ in $(seq 1 90); do curl -sf http://127.0.0.1:$port/health && break; sleep 2; done
