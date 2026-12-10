@@ -18,6 +18,14 @@ use quantum_share_server::{
 };
 use std::sync::Arc;
 
+/// Flows are stored with a TTL up to their expiry, so fixtures must expire in the future.
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
 fn redis_url() -> Option<String> {
     std::env::var("REDIS_URL").ok()
 }
@@ -44,6 +52,9 @@ async fn setup_redis() -> Option<Pool> {
             "slack:workspace:T123",
             "slack:nonce:test_nonce",
             "slack:oauth:test_state",
+            "slack:flow:req123",
+            "slack:flow:req_concurrent",
+            "slack:flow:req_cas_concurrent",
         ])
         .await;
     Some(pool)
@@ -152,9 +163,9 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
         state: SlackRequestState::Created,
-        created_at: 1700000000,
-        expires_at: 1700086400,
-        nudge_due_at: Some(1700043200),
+        created_at: now_secs(),
+        expires_at: now_secs() + 86_400,
+        nudge_due_at: Some(now_secs() + 7_200),
         nudged: false,
         sender_dm_channel: None,
         sender_dm_ts: None,
@@ -205,7 +216,11 @@ async fn test_cas_flow_state_wrong_expected_rejected() {
         .unwrap()
         .unwrap();
     assert_eq!(retrieved.state, SlackRequestState::RecipientReady);
-    assert_eq!(retrieved.recipient_dm_channel.as_deref(), Some("D123"));
+    // Moving to RecipientReady is when the bot DMs the sender ("@alex is ready"), so the DM
+    // channel given with that transition is the sender's (as in reply_to_request and the Worker).
+    assert_eq!(retrieved.sender_dm_channel.as_deref(), Some("D123"));
+    assert_eq!(retrieved.sender_dm_ts.as_deref(), Some("1234.5678"));
+    assert_eq!(retrieved.recipient_dm_channel, None);
 }
 
 #[tokio::test]
@@ -223,9 +238,9 @@ async fn test_concurrent_mark_nudged_exactly_one_succeeds() {
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
         state: SlackRequestState::Created,
-        created_at: 1700000000,
-        expires_at: 1700086400,
-        nudge_due_at: Some(1700043200),
+        created_at: now_secs(),
+        expires_at: now_secs() + 86_400,
+        nudge_due_at: Some(now_secs() + 7_200),
         nudged: false,
         sender_dm_channel: None,
         sender_dm_ts: None,
@@ -284,9 +299,9 @@ async fn test_concurrent_update_flow_state_exactly_one_winner() {
         sender_slack_user_id: "U1".to_string(),
         recipient_slack_user_id: "U2".to_string(),
         state: SlackRequestState::Created,
-        created_at: 1700000000,
-        expires_at: 1700086400,
-        nudge_due_at: Some(1700043200),
+        created_at: now_secs(),
+        expires_at: now_secs() + 86_400,
+        nudge_due_at: Some(now_secs() + 7_200),
         nudged: false,
         sender_dm_channel: None,
         sender_dm_ts: None,
@@ -334,5 +349,6 @@ async fn test_concurrent_update_flow_state_exactly_one_winner() {
         .unwrap()
         .unwrap();
     assert_eq!(retrieved.state, SlackRequestState::RecipientReady);
-    assert!(retrieved.recipient_dm_channel.is_some());
+    // The sender's DM, as above.
+    assert!(retrieved.sender_dm_channel.is_some());
 }

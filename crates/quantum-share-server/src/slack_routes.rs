@@ -182,7 +182,6 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
 ) -> Result<impl IntoResponse> {
     use crate::slack::{encrypt_token, WorkspaceInstall};
     use serde::Deserialize;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[derive(Deserialize)]
     struct OAuthAccessResponse {
@@ -265,10 +264,7 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
         team_name: team.name,
         encrypted_bot_token: encrypted_token,
         bot_user_id,
-        installed_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64,
+        installed_at: state.backend.now(),
     };
 
     state.backend.put_workspace_install(&install).await?;
@@ -336,14 +332,14 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         return Ok(Json(CommandResponse::ephemeral(help_text())));
     }
 
-    // No arguments: show request flow as primary path
+    // No arguments: show request flow as primary path. "Share a link instead" opens the page
+    // that encrypts a secret (/), bound to the conversation the command came from, so the
+    // finished link can be posted back there (docs/slack.md, "Link Sharing").
     if text.is_empty() && command.text.is_empty() {
+        let here = (!command.channel_id.is_empty()).then(|| command.channel_id.clone());
         let context_token =
-            create_context_token(&state.config, &command.team_id, &command.user_id, None)?;
-        let share_url = format!(
-            "{}/request?slack_context={}",
-            state.public_url, context_token
-        );
+            create_context_token(&state.config, &command.team_id, &command.user_id, here)?;
+        let share_url = format!("{}/?slack_context={}", state.public_url, context_token);
         let in_transit_disclosure =
             "_Links you share through Slack pass through Slack and our server in transit. \
             We never store or log them. For maximum privacy, use the request flow above._";
@@ -416,7 +412,6 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         state.backend.put_slack_request_flow(&flow).await?;
 
         // Send DM to recipient
-        #[cfg(not(target_arch = "wasm32"))]
         {
             // Create token for recipient's "Receive securely" button (expires with the flow)
             let receive_token = crate::slack::sign_request_flow_token(
@@ -443,6 +438,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
             )?;
 
             let (dm_channel, dm_ts) = send_slack_dm(
+                &state.backend,
                 &bot_token,
                 &recipient_user_id,
                 &format!(
@@ -801,6 +797,31 @@ async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> 
     Ok(())
 }
 
+/// Why a request-flow link no longer leads anywhere, given the flow's state and the state the
+/// link is for (Created for receive, RecipientReady for compose, SecretReady for open): None while
+/// the link is live, "used" once the flow has moved past it, and "expired" otherwise. Reopening a
+/// used Slack button then says so straight away, instead of leading to a page that fails later.
+pub(crate) fn request_flow_link_reason(
+    current: quantum_share_core::types::SlackRequestState,
+    live_in: quantum_share_core::types::SlackRequestState,
+) -> Option<&'static str> {
+    use quantum_share_core::types::SlackRequestState as S;
+    let step = |s: S| match s {
+        S::Created => Some(0),
+        S::RecipientReady => Some(1),
+        S::SecretReady => Some(2),
+        S::Opened => Some(3),
+        S::Expired => None,
+    };
+    if current == live_in {
+        return None;
+    }
+    match (step(current), step(live_in)) {
+        (Some(now), Some(link)) if now > link => Some("used"),
+        _ => Some("expired"),
+    }
+}
+
 /// Handle recipient clicking "Receive securely" button
 pub async fn receive_request<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
@@ -847,11 +868,19 @@ pub async fn receive_request<B: Backend + SlackBackend>(
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
+    if let Some(reason) = request_flow_link_reason(
+        flow.state,
+        quantum_share_core::types::SlackRequestState::Created,
+    ) {
+        let redirect_url = format!("{}/expired?reason={}", state.public_url, reason);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+    }
+
     // Pass token and sender info to web app - it will include token in create_request, where we'll consume it atomically
     let redirect_url = format!(
         "{}/request?slack_token={}&slack_sender={}",
         state.public_url,
-        token,
+        urlencoding::encode(token),
         urlencoding::encode(&flow.sender_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
@@ -903,8 +932,11 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
-    if flow.state != quantum_share_core::types::SlackRequestState::RecipientReady {
-        let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+    if let Some(reason) = request_flow_link_reason(
+        flow.state,
+        quantum_share_core::types::SlackRequestState::RecipientReady,
+    ) {
+        let redirect_url = format!("{}/expired?reason={}", state.public_url, reason);
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
@@ -928,14 +960,15 @@ pub async fn compose_request<B: Backend + SlackBackend>(
             }
         };
 
-    // Redirect with fingerprint in fragment, token and recipient info in query
+    // Token and recipient in the query, where the page reads them; the fingerprint in the
+    // fragment, which must come last or the browser treats the query as part of it.
     let redirect_url = format!(
-        "{}/r/{}#{}?slack_token={}&slack_recipient={}",
+        "{}/r/{}?slack_token={}&slack_recipient={}#{}",
         state.public_url,
         flow_token.request_id,
-        fingerprint,
-        token,
-        urlencoding::encode(&flow.recipient_slack_user_id)
+        urlencoding::encode(token),
+        urlencoding::encode(&flow.recipient_slack_user_id),
+        fingerprint
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
@@ -986,8 +1019,11 @@ pub async fn open_request<B: Backend + SlackBackend>(
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
-    if flow.state != quantum_share_core::types::SlackRequestState::SecretReady {
-        let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+    if let Some(reason) = request_flow_link_reason(
+        flow.state,
+        quantum_share_core::types::SlackRequestState::SecretReady,
+    ) {
+        let redirect_url = format!("{}/expired?reason={}", state.public_url, reason);
         return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
@@ -996,14 +1032,42 @@ pub async fn open_request<B: Backend + SlackBackend>(
         "{}/requests/{}?slack_token={}&slack_sender={}",
         state.public_url,
         flow_token.request_id,
-        token,
+        urlencoding::encode(token),
         urlencoding::encode(&flow.sender_slack_user_id)
     );
     (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub async fn send_slack_dm(
+/// POSTs a JSON body to a Slack Web API method with the bot token, through the backend's
+/// outbound HTTP (reqwest when self-hosted, Fetch in the Worker), and returns Slack's JSON reply.
+pub async fn slack_api_post<B: Backend>(
+    backend: &B,
+    api_base_url: &str,
+    method: &str,
+    bot_token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let response = backend
+        .http_post(crate::backend::OutboundRequest {
+            url: format!("{}/{}", api_base_url, method),
+            headers: vec![
+                ("Authorization", format!("Bearer {}", bot_token)),
+                (
+                    "Content-Type",
+                    "application/json; charset=utf-8".to_string(),
+                ),
+            ],
+            body: serde_json::to_vec(body)?,
+        })
+        .await?;
+    serde_json::from_slice(&response.body)
+        .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))
+}
+
+/// DMs a Slack user a message with one link button, returning the DM's channel and ts (for
+/// threading a later nudge). Goes through the backend, so it works on the Worker too.
+pub async fn send_slack_dm<B: Backend>(
+    backend: &B,
     bot_token: &str,
     user_id: &str,
     text: &str,
@@ -1011,17 +1075,6 @@ pub async fn send_slack_dm(
     button_url: &str,
     api_base_url: &str,
 ) -> Result<(String, String)> {
-    let client = reqwest::Client::new();
-
-    #[derive(Serialize)]
-    struct BlockMessage {
-        channel: String,
-        text: String,
-        blocks: Vec<serde_json::Value>,
-        unfurl_links: bool,
-        unfurl_media: bool,
-    }
-
     #[derive(Deserialize)]
     struct BlockMessageResponse {
         ok: bool,
@@ -1030,42 +1083,29 @@ pub async fn send_slack_dm(
         ts: Option<String>,
     }
 
-    let response: BlockMessageResponse = client
-        .post(format!("{}/chat.postMessage", api_base_url))
-        .header("Authorization", format!("Bearer {}", bot_token))
-        .header("Content-Type", "application/json; charset=utf-8")
-        .json(&BlockMessage {
-            channel: user_id.to_string(),
-            text: text.to_string(),
-            blocks: vec![
-                serde_json::json!({
-                    "type": "section",
-                    "text": {
-                        "type": "mrkdwn",
-                        "text": text
-                    }
-                }),
-                serde_json::json!({
-                    "type": "actions",
-                    "elements": [{
-                        "type": "button",
-                        "text": {
-                            "type": "plain_text",
-                            "text": button_text
-                        },
-                        "url": button_url,
-                        "style": "primary"
-                    }]
-                }),
-            ],
-            unfurl_links: false,
-            unfurl_media: false,
-        })
-        .send()
-        .await
-        .map_err(|e| ApiError::internal(format!("slack api error: {e}")))?
-        .json()
-        .await
+    let body = serde_json::json!({
+        "channel": user_id,
+        "text": text,
+        "blocks": [
+            {
+                "type": "section",
+                "text": { "type": "mrkdwn", "text": text }
+            },
+            {
+                "type": "actions",
+                "elements": [{
+                    "type": "button",
+                    "text": { "type": "plain_text", "text": button_text },
+                    "url": button_url,
+                    "style": "primary"
+                }]
+            }
+        ],
+        "unfurl_links": false,
+        "unfurl_media": false
+    });
+    let reply = slack_api_post(backend, api_base_url, "chat.postMessage", bot_token, &body).await?;
+    let response: BlockMessageResponse = serde_json::from_value(reply)
         .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
 
     if !response.ok {
@@ -1107,4 +1147,32 @@ pub fn slack_router<B: Backend + SlackBackend>(state: SlackState<B>) -> Router {
     }
 
     router.with_state(state)
+}
+
+#[cfg(test)]
+mod link_reason_tests {
+    use super::request_flow_link_reason as reason;
+    use quantum_share_core::types::SlackRequestState as S;
+
+    #[test]
+    fn live_only_in_its_own_state() {
+        assert_eq!(reason(S::Created, S::Created), None);
+        assert_eq!(reason(S::RecipientReady, S::RecipientReady), None);
+        assert_eq!(reason(S::SecretReady, S::SecretReady), None);
+    }
+
+    #[test]
+    fn used_once_the_flow_moves_past_the_link() {
+        assert_eq!(reason(S::RecipientReady, S::Created), Some("used"));
+        assert_eq!(reason(S::Opened, S::Created), Some("used"));
+        assert_eq!(reason(S::SecretReady, S::RecipientReady), Some("used"));
+        assert_eq!(reason(S::Opened, S::SecretReady), Some("used"));
+    }
+
+    #[test]
+    fn expired_flows_and_early_links_say_expired() {
+        assert_eq!(reason(S::Expired, S::Created), Some("expired"));
+        assert_eq!(reason(S::Expired, S::SecretReady), Some("expired"));
+        assert_eq!(reason(S::Created, S::SecretReady), Some("expired"));
+    }
 }

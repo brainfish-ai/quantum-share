@@ -1697,6 +1697,7 @@ dependencies = [
  "hmac",
  "html-escape",
  "http-body-util",
+ "js-sys",
  "quantum-share-core",
  "reqwest 0.12.28",
  "serde",

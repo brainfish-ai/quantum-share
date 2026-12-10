@@ -664,7 +664,6 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
 
     // Consume slack token and update flow state if present
     if let Some(flow_token) = slack_flow_token {
-        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         if let Some(slack_cfg) = &st.slack_config {
             // Consume token atomically (24 hour TTL)
             if !st
@@ -692,8 +691,7 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
                 .await?;
 
             if updated {
-                // Send DM to sender (non-wasm only)
-                #[cfg(not(target_arch = "wasm32"))]
+                // Send DM to sender
                 if let (Ok(Some(flow)), Ok(Some(install))) = (
                     st.backend.get_slack_request_flow(&id).await,
                     st.backend.get_workspace_install(&flow_token.team_id).await,
@@ -719,6 +717,7 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
                         &slack_cfg.token_encryption_key,
                     )?;
                     if let Ok((ch, ts)) = slack_routes::send_slack_dm(
+                        &st.backend,
                         &bot_token,
                         &flow.sender_slack_user_id,
                         &format!(
@@ -878,9 +877,7 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
             }
 
             // Update Slack flow state if token was consumed
-            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
             if let Some(flow_token) = slack_flow_token {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
                 if let Some(slack_cfg) = &st.slack_config {
                     // Update flow state: RecipientReady -> SecretReady
                     let updated = st
@@ -895,8 +892,7 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                         .await?;
 
                     if updated {
-                        // Send DM to recipient (non-wasm only)
-                        #[cfg(not(target_arch = "wasm32"))]
+                        // Send DM to recipient
                         if let (Ok(Some(flow)), Ok(Some(install))) = (
                             st.backend.get_slack_request_flow(&id).await,
                             st.backend.get_workspace_install(&flow_token.team_id).await,
@@ -923,6 +919,7 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                                 &slack_cfg.token_encryption_key,
                             )?;
                             let _ = slack_routes::send_slack_dm(
+                                &st.backend,
                                 &bot_token,
                                 &flow.recipient_slack_user_id,
                                 &format!("<@{}> sent you a secret", flow.sender_slack_user_id),
@@ -1054,9 +1051,7 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
             debug!("request collected");
 
             // Update Slack flow state if token was consumed
-            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
             if let Some(flow_token) = slack_flow_token {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
                 if let Some(slack_cfg) = &st.slack_config {
                     // Update flow state: SecretReady -> Opened
                     let updated = st
@@ -1071,8 +1066,7 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
                         .await?;
 
                     if updated {
-                        // Send receipt DM to sender (non-wasm only)
-                        #[cfg(not(target_arch = "wasm32"))]
+                        // Send receipt DM to sender
                         if let (Ok(Some(flow)), Ok(Some(install))) = (
                             st.backend.get_slack_request_flow(&id).await,
                             st.backend.get_workspace_install(&flow_token.team_id).await,
@@ -1083,6 +1077,7 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
                                 &slack_cfg.token_encryption_key,
                             )?;
                             let _ = slack_routes::send_slack_dm(
+                                &st.backend,
                                 &bot_token,
                                 &flow.sender_slack_user_id,
                                 &format!("<@{}> opened your secret", flow.recipient_slack_user_id),

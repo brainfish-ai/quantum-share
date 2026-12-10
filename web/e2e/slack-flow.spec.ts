@@ -1,18 +1,17 @@
 import { test, expect } from '@playwright/test';
 
-const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
-
 test.describe('Slack request flow end-to-end', () => {
-  test.beforeEach(async () => {
-    // Reset mock Slack state
-    await fetch(`${MOCK_SLACK_BASE}/test/reset`, { method: 'POST' });
-  });
+  // No reset of the mock Slack here: it would wipe DMs recorded for Slack tests running in parallel.
 
   test('/slack routes are mounted', async ({ baseURL }) => {
     const API_BASE = baseURL || 'http://127.0.0.1:4173';
     const response = await fetch(`${API_BASE}/slack`, { method: 'GET' });
-    // Slack install page should return 200 (not 404)
+    // Slack install page should return 200 (not 404), and be the API's page rather than the
+    // web app's fallback index.html, which also answers 200.
     expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('<title>Add Quantum Share to Slack');
+    expect(html).toContain('client_id=test_client_id');
   });
 
   test('expired link page shows correct reason=used', async ({ page }) => {

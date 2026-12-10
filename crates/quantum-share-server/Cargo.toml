@@ -23,6 +23,10 @@ getrandom = { workspace = true }
 html-escape = "0.2"
 urlencoding = "2.1"
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The JavaScript clock, for Slack token and signature times in the Worker (see slack::unix_now).
+js-sys = "0.3"
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 

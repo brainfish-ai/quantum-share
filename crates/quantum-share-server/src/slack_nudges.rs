@@ -3,18 +3,14 @@
 //! Sends reminder DMs when recipients haven't clicked "Receive" or opened secrets.
 //! Runs on Cron Trigger (Worker) or tokio interval (self-hosted).
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::error::ApiError;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::slack::{sign_request_flow_token, RequestTokenPurpose};
 use crate::{backend::Backend, slack::router_support::SlackBackend};
-#[cfg(not(target_arch = "wasm32"))]
 use serde::Serialize;
 use tracing::{debug, warn};
 
 pub use crate::backend::Result;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize)]
 struct NudgeMessage {
     channel: String,
@@ -24,7 +20,6 @@ struct NudgeMessage {
     unfurl_media: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(serde::Deserialize)]
 struct NudgeResponse {
     ok: bool,
@@ -32,31 +27,30 @@ struct NudgeResponse {
 }
 
 /// Send one nudge to a Slack user in a DM thread
-#[cfg(not(target_arch = "wasm32"))]
-async fn send_nudge(
+async fn send_nudge<B: Backend>(
+    backend: &B,
     bot_token: &str,
     channel: &str,
     thread_ts: &str,
     text: &str,
     api_base_url: &str,
 ) -> Result<()> {
-    let client = reqwest::Client::new();
-    let response: NudgeResponse = client
-        .post(format!("{}/chat.postMessage", api_base_url))
-        .header("Authorization", format!("Bearer {}", bot_token))
-        .header("Content-Type", "application/json; charset=utf-8")
-        .json(&NudgeMessage {
-            channel: channel.to_string(),
-            text: text.to_string(),
-            thread_ts: Some(thread_ts.to_string()),
-            unfurl_links: false,
-            unfurl_media: false,
-        })
-        .send()
-        .await
-        .map_err(|e| ApiError::internal(format!("slack api error: {e}")))?
-        .json()
-        .await
+    let body = serde_json::to_value(NudgeMessage {
+        channel: channel.to_string(),
+        text: text.to_string(),
+        thread_ts: Some(thread_ts.to_string()),
+        unfurl_links: false,
+        unfurl_media: false,
+    })?;
+    let reply = crate::slack_routes::slack_api_post(
+        backend,
+        api_base_url,
+        "chat.postMessage",
+        bot_token,
+        &body,
+    )
+    .await?;
+    let response: NudgeResponse = serde_json::from_value(reply)
         .map_err(|e| ApiError::internal(format!("slack response parse error: {e}")))?;
 
     if !response.ok {
@@ -74,9 +68,8 @@ async fn send_nudge(
 /// Process nudges for flows that need them
 pub async fn process_nudges<B: Backend + SlackBackend>(
     backend: &B,
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     slack_config: &crate::slack::SlackConfig,
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] public_url: &str,
+    public_url: &str,
 ) -> Result<usize> {
     let now = backend.now();
     let flows = backend.find_slack_flows_needing_nudge(now, 50).await?;
@@ -86,10 +79,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
     }
 
     debug!("Processing {} nudges", flows.len());
-    #[cfg(not(target_arch = "wasm32"))]
     let mut sent = 0;
-    #[cfg(target_arch = "wasm32")]
-    let sent = 0;
 
     for flow in flows {
         // Check if flow has expired while in SecretReady state
@@ -97,7 +87,6 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
         if flow.state == quantum_share_core::types::SlackRequestState::SecretReady
             && flow.expires_at <= now
         {
-            #[cfg(not(target_arch = "wasm32"))]
             {
                 // Mark as Expired
                 let updated = backend
@@ -123,6 +112,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                             &slack_config.token_encryption_key,
                         ) {
                             let _ = send_nudge(
+                                backend,
                                 &bot_token,
                                 channel,
                                 ts,
@@ -159,7 +149,6 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
         }
 
         // Get workspace install
-        #[cfg(not(target_arch = "wasm32"))]
         let install = match backend.get_workspace_install(&flow.team_id).await {
             Ok(Some(i)) => i,
             Ok(None) => {
@@ -174,11 +163,8 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
-        #[cfg(target_arch = "wasm32")]
-        let _install = backend.get_workspace_install(&flow.team_id).await;
 
         // Decrypt bot token
-        #[cfg(not(target_arch = "wasm32"))]
         let bot_token = match crate::slack::decrypt_token(
             &install.encrypted_bot_token,
             &flow.team_id,
@@ -190,11 +176,8 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                 continue;
             }
         };
-        #[cfg(target_arch = "wasm32")]
-        let _bot_token = ();
 
         // Send nudge based on state
-        #[cfg(not(target_arch = "wasm32"))]
         {
             let result = match flow.state {
                 quantum_share_core::types::SlackRequestState::Created => {
@@ -204,6 +187,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                         flow.recipient_dm_ts.as_ref(),
                     ) {
                         send_nudge(
+                            backend,
                             &bot_token,
                             channel,
                             ts,
@@ -245,6 +229,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                             format!("{}/slack/request/open?token={}", public_url, open_token);
 
                         send_nudge(
+                            backend,
                             &bot_token,
                             channel,
                             ts,

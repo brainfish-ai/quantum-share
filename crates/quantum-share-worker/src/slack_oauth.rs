@@ -11,7 +11,6 @@ use quantum_share_server::{
     slack_routes::{create_oauth_callback_success_page, SlackState},
 };
 use serde::Deserialize;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{debug, warn};
 use worker::{Fetch, HttpRequest};
 
@@ -144,10 +143,7 @@ where
         team_name: team.name,
         encrypted_bot_token: encrypted_token,
         bot_user_id,
-        installed_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64,
+        installed_at: quantum_share_server::slack::unix_now()?,
     };
 
     state.backend.put_workspace_install(&install).await?;

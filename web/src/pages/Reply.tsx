@@ -5,6 +5,7 @@ import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { forgetFragment, takeFragment } from '../lib/fragment';
 import { formatTime, groupFingerprint, safetyCode } from '../lib/format';
+import { slackTokenRejection } from '../lib/slack';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, PageHead, PasswordInput, Spinner } from '../components/ui';
@@ -153,9 +154,9 @@ function ReplyForm({
       await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile }, headers);
       onSent();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        const reason = err.code === 'token_used' ? 'used' : 'invalid';
-        window.location.href = `/expired?reason=${reason}`;
+      const rejected = slackInfo ? slackTokenRejection(err) : null;
+      if (rejected) {
+        window.location.href = `/expired?reason=${rejected}`;
         return;
       }
       setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });

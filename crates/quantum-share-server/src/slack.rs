@@ -16,13 +16,29 @@ use chacha20poly1305::{
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
 
 pub use crate::backend::Result;
 
 const SIGNATURE_VERSION: &str = "v0";
+
+/// Seconds since the Unix epoch. `std::time::SystemTime` panics on wasm32-unknown-unknown, which
+/// is what the Cloudflare Worker runs, so the Worker reads the JavaScript clock instead.
+pub fn unix_now() -> Result<i64> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok((js_sys::Date::now() / 1000.0) as i64)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .map_err(|e| ApiError::internal(format!("time error: {e}")))
+    }
+}
+
 /// Reject requests older than 5 minutes to prevent replay attacks
 const MAX_TIMESTAMP_AGE_SECS: i64 = 300;
 /// Context tokens expire after 5 minutes
@@ -194,10 +210,7 @@ pub fn verify_slack_signature(
     body: &[u8],
 ) -> Result<()> {
     // Check timestamp to prevent replay attacks
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
+    let now = unix_now()?;
     let request_time = timestamp.parse::<i64>().map_err(|_| {
         ApiError::Forbidden(
             "invalid_signature",
@@ -352,10 +365,7 @@ pub fn create_context_token(
     user_id: &str,
     target: Option<String>,
 ) -> Result<String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
+    let now = unix_now()?;
 
     let nonce = quantum_share_core::utils::generate_id()?;
     let token = ContextToken {
@@ -412,10 +422,7 @@ pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<Context
     let context: ContextToken = serde_json::from_str(&json)?;
 
     // Check expiry
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
+    let now = unix_now()?;
 
     if now > context.expires_at {
         return Err(ApiError::Forbidden(
@@ -436,10 +443,7 @@ pub fn sign_request_flow_token(
     purpose: RequestTokenPurpose,
     expiry_secs: i64,
 ) -> Result<String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
+    let now = unix_now()?;
 
     let nonce = quantum_share_core::utils::generate_id()?;
     let token = RequestFlowToken {
@@ -492,10 +496,7 @@ pub fn verify_request_flow_token(config: &SlackConfig, token: &str) -> Result<Re
     let token: RequestFlowToken = serde_json::from_str(&json)?;
 
     // Check expiry
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
-        .as_secs() as i64;
+    let now = unix_now()?;
 
     if now > token.expires_at {
         return Err(ApiError::Forbidden(

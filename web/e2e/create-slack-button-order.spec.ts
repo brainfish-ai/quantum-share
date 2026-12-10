@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test';
 import { createHmac } from 'crypto';
 
 const SLACK_SIGNING_SECRET = 'test_signing_secret_32chars_long';
-const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
 
 function signSlackRequest(timestamp: string, body: string): string {
   const sigBasestring = `v0:${timestamp}:${body}`;
@@ -12,6 +11,23 @@ function signSlackRequest(timestamp: string, body: string): string {
   return `v0=${signature}`;
 }
 
+/**
+ * The slack_context token from the "Share a link" button of a bare /qshare reply. The button
+ * must be there and open the page that encrypts a secret (/), on the web app's own origin.
+ */
+function shareLinkContext(result: any, apiBase: string): string {
+  const url = (result.blocks ?? [])
+    .map((b: any) => b.accessory?.url)
+    .find((u: unknown) => typeof u === 'string' && u.includes('slack_context='));
+  expect(url, 'the reply has a "Share a link" button with a slack_context token').toBeTruthy();
+  const parsed = new URL(url);
+  expect(parsed.origin).toBe(new URL(apiBase).origin);
+  expect(parsed.pathname).toBe('/');
+  const token = parsed.searchParams.get('slack_context');
+  expect(token).toBeTruthy();
+  return token!;
+}
+
 // Helper to get API base from playwright config
 function getApiBase(baseURL: string | undefined): string {
   return baseURL || 'http://127.0.0.1:4173';
@@ -19,20 +35,18 @@ function getApiBase(baseURL: string | undefined): string {
 
 test.describe('Create page Slack button order', () => {
   test.beforeEach(async ({}, testInfo) => {
-    await fetch(`${MOCK_SLACK_BASE}/test/reset`, { method: 'POST' });
-    
+    // No reset of the mock Slack: it would wipe DMs recorded for Slack tests running in parallel.
     // Seed workspace via OAuth
     const API_BASE = getApiBase(testInfo.project.use.baseURL as string | undefined);
     const installPage = await fetch(`${API_BASE}/slack/install`);
     const installHtml = await installPage.text();
     const oauthUrlMatch = installHtml.match(/href="([^"]+client_id=test_client_id[^"]+)"/);
-    if (oauthUrlMatch) {
-      const oauthUrl = new URL(oauthUrlMatch[1].replace(/&amp;/g, '&'));
-      const state = oauthUrl.searchParams.get('state');
-      if (state) {
-        await fetch(`${API_BASE}/slack/oauth/callback?code=test_code&state=${state}`);
-      }
-    }
+    expect(oauthUrlMatch, 'the install page links to Slack OAuth').toBeTruthy();
+    const oauthUrl = new URL(oauthUrlMatch![1].replace(/&amp;/g, '&'));
+    const state = oauthUrl.searchParams.get('state');
+    expect(state).toBeTruthy();
+    const callback = await fetch(`${API_BASE}/slack/oauth/callback?code=test_code&state=${state}`);
+    expect(callback.ok).toBe(true);
   });
 
   test('when no Slack context, shows normal create UI', async ({ page }) => {
@@ -71,23 +85,19 @@ test.describe('Create page Slack button order', () => {
       body,
     });
     
+    expect(commandResponse.status).toBe(200);
     const result = await commandResponse.json();
-    // Extract slack_context URL from response
-    const contextUrlMatch = result.blocks?.[0]?.accessory?.url?.match(/slack_context=([^&]+)/);
+    const contextToken = shareLinkContext(result, API_BASE);
+    await page.goto(`/?slack_context=${contextToken}`);
+    await page.getByLabel('Secret', { exact: true }).fill('test secret');
+    await page.getByRole('button', { name: /Encrypt and create link/ }).click();
     
-    if (contextUrlMatch) {
-      const contextToken = contextUrlMatch[1];
-      await page.goto(`/?slack_context=${contextToken}`);
-      await page.getByLabel('Enter your secret', { exact: false }).fill('test secret');
-      await page.getByRole('button', { name: /Encrypt and create link/ }).click();
-      
-      await page.waitForSelector('text=Post to channel', { timeout: 5000 });
-      
-      // Primary: Post to channel button
-      const postButton = page.getByRole('button', { name: 'Post to channel' });
-      await expect(postButton).toBeVisible();
-      await expect(postButton).toHaveClass(/btn-primary/);
-    }
+    await page.waitForSelector('text=Post to channel', { timeout: 5000 });
+    
+    // Primary: Post to channel button
+    const postButton = page.getByRole('button', { name: 'Post to channel' });
+    await expect(postButton).toBeVisible();
+    await expect(postButton).toHaveClass(/btn-primary/);
   });
 
   test('when Slack context targets user (DM), request flow is primary', async ({ page, baseURL }) => {
@@ -119,36 +129,35 @@ test.describe('Create page Slack button order', () => {
       body,
     });
     
+    expect(commandResponse.status).toBe(200);
     const result = await commandResponse.json();
-    const contextUrlMatch = result.blocks?.[0]?.accessory?.url?.match(/slack_context=([^&]+)/);
+    const contextToken = shareLinkContext(result, API_BASE);
+    await page.goto(`/?slack_context=${contextToken}`);
+    await page.getByLabel('Secret', { exact: true }).fill('test');
+    await page.getByRole('button', { name: /Encrypt and create link/ }).click();
     
-    if (contextUrlMatch) {
-      const contextToken = contextUrlMatch[1];
-      await page.goto(`/?slack_context=${contextToken}`);
-      await page.getByLabel('Enter your secret', { exact: false }).fill('test');
-      await page.getByRole('button', { name: /Encrypt and create link/ }).click();
-      
-      // Wait for result UI to load
-      await page.waitForSelector('text=Send to a Slack user securely', { timeout: 5000 });
-      
-      // Primary: request flow alert (info box suggesting /qshare @user)
-      await expect(page.getByRole('alert')).toContainText('Send to a Slack user securely');
-      await expect(page.getByRole('alert')).toContainText('/qshare @user');
-      
-      // Secondary: collapsed "Or share a link instead"
-      const collapseButton = page.getByRole('button', { name: 'Or share a link instead' });
-      await expect(collapseButton).toBeVisible();
-      
-      // Send DM button should not be visible until expanded
-      await expect(page.getByRole('button', { name: 'Send DM' })).not.toBeVisible();
-      
-      // Expand and verify Send DM is there
-      await collapseButton.click();
-      await expect(page.getByRole('button', { name: 'Send DM' })).toBeVisible();
-      
-      // Verify Send DM is secondary (btn-secondary)
-      const sendDmButton = page.getByRole('button', { name: 'Send DM' });
-      await expect(sendDmButton).toHaveClass(/btn-secondary/);
-    }
+    // Wait for result UI to load
+    await page.waitForSelector('text=Send to a Slack user securely', { timeout: 5000 });
+    
+    // Primary: request flow alert (info box suggesting /qshare @user)
+    // An info box, so role=status (only danger alerts are role=alert).
+    const requestFlow = page.getByRole('status').filter({ hasText: 'Send to a Slack user securely' });
+    await expect(requestFlow).toBeVisible();
+    await expect(requestFlow).toContainText('/qshare @user');
+    
+    // Secondary: collapsed "Or share a link instead"
+    const collapseButton = page.getByRole('button', { name: 'Or share a link instead' });
+    await expect(collapseButton).toBeVisible();
+    
+    // Send DM button should not be visible until expanded
+    await expect(page.getByRole('button', { name: 'Send DM' })).not.toBeVisible();
+    
+    // Expand and verify Send DM is there
+    await collapseButton.click();
+    await expect(page.getByRole('button', { name: 'Send DM' })).toBeVisible();
+    
+    // Verify Send DM is secondary (btn-secondary)
+    const sendDmButton = page.getByRole('button', { name: 'Send DM' });
+    await expect(sendDmButton).toHaveClass(/btn-secondary/);
   });
 });

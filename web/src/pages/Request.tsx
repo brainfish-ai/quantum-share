@@ -5,7 +5,7 @@ import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, unpackFile } from '../lib/envelope';
 import { formatTime, groupFingerprint, safetyCode, isEmail, requestLink } from '../lib/format';
-import { parseAndClearSlackContext, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
+import { humanCheckMessage, parseAndClearSlackContext, slackTokenRejection, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
 import {
   addRequest,
   finishRequest,
@@ -57,7 +57,7 @@ function downloadKeyFile(r: StoredRequest) {
 export default function RequestPage() {
   const rows = useLoaderData() as Row[];
   const revalidator = useRevalidator();
-  const [created, setCreated] = useState<Row | null>(null);
+  const [created, setCreated] = useState<(Row & { slackSender?: string }) | null>(null);
 
   useEffect(() => {
     if (!rows.some((r) => r.state === 'waiting')) return;
@@ -70,11 +70,11 @@ export default function RequestPage() {
   return (
     <div className="space-y-8">
       {created ? (
-        <CreatedRequest row={created} onDone={() => setCreated(null)} />
+        <CreatedRequest row={created} slackSender={created.slackSender} onDone={() => setCreated(null)} />
       ) : (
         <CreateRequest
-          onCreated={async (r) => {
-            setCreated({ ...r, state: 'waiting', fingerprint: await crypto.fingerprint(r.public_key) });
+          onCreated={async (r, slackSender) => {
+            setCreated({ ...r, state: 'waiting', fingerprint: await crypto.fingerprint(r.public_key), slackSender });
             revalidator.revalidate();
           }}
         />
@@ -84,7 +84,7 @@ export default function RequestPage() {
   );
 }
 
-function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void }) {
+function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest, slackSender?: string) => void }) {
   const [expiration, setExpiration] = useState<Expiration>(86400);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -151,14 +151,16 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
         created_at: Math.floor(Date.now() / 1000),
       };
       await addRequest(stored);
-      onCreated(stored);
+      // From a Slack request-flow link the server has now told the sender, in Slack, that this
+      // browser is ready; keep the name to say so on the next screen.
+      onCreated(stored, slackInfo ? slackInfo.sender ?? '' : undefined);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        const reason = err.code === 'token_used' ? 'used' : 'invalid';
-        window.location.href = `/expired?reason=${reason}`;
+      const rejected = slackInfo ? slackTokenRejection(err) : null;
+      if (rejected) {
+        window.location.href = `/expired?reason=${rejected}`;
         return;
       }
-      setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+      setError(humanCheckMessage(err) ?? (err instanceof Error ? err.message : 'Something went wrong. Try again.'));
     } finally {
       setBusy(false);
     }
@@ -168,8 +170,8 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
     <Card>
       <PageHead title="Request a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} />}>
         {slackInfo?.sender ? (
-          <>@{slackInfo.sender} asked you to share a secret securely. It's encrypted in your browser with
-          a post-quantum key that only this browser holds, so nobody else can read the reply, including us.</>
+          <>@{slackInfo.sender} wants to send you a secret securely. Create a key here first: the secret is
+          encrypted to a post-quantum key that only this browser holds, so nobody else can read it, including us.</>
         ) : (
           <>Send someone a link, and they can send a password or file back to you. It's encrypted in their browser with
           a post-quantum key that only this browser holds, so nobody else can read the reply, including us.</>
@@ -219,14 +221,14 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
         {human.element}
         {error && <Alert tone="danger" title="Couldn't create the request">{error}</Alert>}
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
-          {busy ? <Spinner label="Creating keys" /> : 'Create request link'}
+          {busy ? <Spinner label="Creating keys" /> : slackInfo ? 'Generate encryption key' : 'Create request link'}
         </button>
       </form>
     </Card>
   );
 }
 
-function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
+function CreatedRequest({ row, slackSender, onDone }: { row: Row; slackSender?: string; onDone: () => void }) {
   const [slackContext, setSlackContext] = useState<{ token: string; context: SlackContext } | null>(null);
   const [slackPosting, setSlackPosting] = useState(false);
   const [slackPosted, setSlackPosted] = useState(false);
@@ -262,9 +264,16 @@ function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
 
   return (
     <Card>
-      <PageHead focus title="Your request link is ready" scene={<IsoScene state="sent" />}>
-        Send it to the person who has the secret. It accepts one reply.
-      </PageHead>
+      {slackSender !== undefined ? (
+        <PageHead focus title="You're ready to receive" scene={<IsoScene state="sent" />}>
+          We've told {slackSender ? `@${slackSender}` : 'the sender'} in Slack. They'll encrypt the secret to your key, and
+          you'll get a Slack message when it's ready. Compare the safety code with them if you like.
+        </PageHead>
+      ) : (
+        <PageHead focus title="Your request link is ready" scene={<IsoScene state="sent" />}>
+          Send it to the person who has the secret. It accepts one reply.
+        </PageHead>
+      )}
       <div className="mt-6 space-y-6">
         <Facts
           items={[
@@ -606,12 +615,12 @@ export function RequestDetailPage() {
       await finishRequest(stored.id);
       setOpened(reply.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        const reason = err.code === 'token_used' ? 'used' : 'invalid';
-        window.location.href = `/expired?reason=${reason}`;
+      const rejected = slackInfo ? slackTokenRejection(err) : null;
+      if (rejected) {
+        window.location.href = `/expired?reason=${rejected}`;
         return;
       }
-      setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+      setError(humanCheckMessage(err) ?? (err instanceof Error ? err.message : 'Something went wrong. Try again.'));
       if (status.requires_human_check) humanCheck.reset();
     } finally {
       setBusy(false);

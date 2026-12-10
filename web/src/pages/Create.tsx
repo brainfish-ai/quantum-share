@@ -337,8 +337,8 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
                 <>
                   <Alert tone="info" title="Send to a Slack user securely">
                     Use <code className="rounded bg-surface px-1.5 py-0.5 text-xs font-mono">/qshare @user</code> in Slack
-                    to have them share securely via the request flow. The recipient generates the encryption key, so it never
-                    passes through our server.
+                    to send it through the request flow instead. The recipient's browser makes the encryption key, so the key
+                    that opens the secret never passes through Slack or our server.
                   </Alert>
 
                   <div className="mt-4">
