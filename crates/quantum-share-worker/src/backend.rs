@@ -28,7 +28,7 @@ const REQUESTS: &str = "REQUESTS";
 
 #[derive(Clone)]
 pub struct WorkerBackend {
-    env: SendWrapper<Env>,
+    pub(crate) env: SendWrapper<Env>,
 }
 
 impl WorkerBackend {
@@ -360,6 +360,201 @@ impl Backend for WorkerBackend {
             let status = res.status_code();
             let body = res.bytes().await.unwrap_or_default();
             Ok(OutboundResponse { status, body })
+        })
+    }
+
+    fn put_slack_request_flow(
+        &self,
+        flow: &quantum_share_core::types::SlackRequestFlow,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let env = self.env.clone();
+        let flow = flow.clone();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post)
+                .with_body(Some(serde_json::to_string(&flow)?.into()));
+            let req = Request::new_with_init("https://fake-host/put", &init).map_err(storage)?;
+            let res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 && status != 201 {
+                return Err(ApiError::storage("failed to store Slack flow"));
+            }
+            Ok(())
+        })
+    }
+
+    fn get_slack_request_flow(
+        &self,
+        request_id: &str,
+    ) -> impl Future<Output = Result<Option<quantum_share_core::types::SlackRequestFlow>>> + Send
+    {
+        let env = self.env.clone();
+        let request_id = request_id.to_string();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            let init = RequestInit::new();
+            let req =
+                Request::new_with_init(&format!("https://fake-host/get?id={request_id}"), &init)
+                    .map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status == 404 {
+                return Ok(None);
+            }
+            if status != 200 {
+                return Err(ApiError::storage("failed to get Slack flow"));
+            }
+            let flow = res.json().await.map_err(storage)?;
+            Ok(Some(flow))
+        })
+    }
+
+    fn update_slack_request_flow_state(
+        &self,
+        request_id: &str,
+        expected_state: quantum_share_core::types::SlackRequestState,
+        new_state: quantum_share_core::types::SlackRequestState,
+        dm_channel: Option<String>,
+        dm_ts: Option<String>,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let env = self.env.clone();
+        let request_id = request_id.to_string();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            #[derive(serde::Serialize)]
+            struct UpdateReq {
+                request_id: String,
+                expected_state: quantum_share_core::types::SlackRequestState,
+                new_state: quantum_share_core::types::SlackRequestState,
+                dm_channel: Option<String>,
+                dm_ts: Option<String>,
+            }
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post).with_body(Some(
+                serde_json::to_string(&UpdateReq {
+                    request_id,
+                    expected_state,
+                    new_state,
+                    dm_channel,
+                    dm_ts,
+                })?
+                .into(),
+            ));
+            let req =
+                Request::new_with_init("https://fake-host/update_state", &init).map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to update Slack flow state"));
+            }
+            let updated: bool = res.json().await.map_err(storage)?;
+            Ok(updated)
+        })
+    }
+
+    fn mark_slack_request_flow_nudged(
+        &self,
+        request_id: &str,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let env = self.env.clone();
+        let request_id = request_id.to_string();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post);
+            let req = Request::new_with_init(
+                &format!("https://fake-host/mark_nudged?id={request_id}"),
+                &init,
+            )
+            .map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to mark nudged"));
+            }
+            let marked: bool = res.json().await.map_err(storage)?;
+            Ok(marked)
+        })
+    }
+
+    fn find_slack_flows_needing_nudge(
+        &self,
+        now: i64,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<quantum_share_core::types::SlackRequestFlow>>> + Send {
+        let env = self.env.clone();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            let init = RequestInit::new();
+            let req = Request::new_with_init(
+                &format!("https://fake-host/find_needing_nudge?now={now}&limit={limit}"),
+                &init,
+            )
+            .map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to find flows needing nudge"));
+            }
+            let flows = res.json().await.map_err(storage)?;
+            Ok(flows)
+        })
+    }
+
+    fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let env = self.env.clone();
+        let token_nonce = token_nonce.to_string();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj
+                .id_from_name("singleton")
+                .map_err(storage)?
+                .get_stub()
+                .map_err(storage)?;
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post);
+            let req = Request::new_with_init(
+                &format!("https://fake-host/consume_token?nonce={token_nonce}&ttl={ttl_seconds}"),
+                &init,
+            )
+            .map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to consume token"));
+            }
+            let consumed: bool = res.json().await.map_err(storage)?;
+            Ok(consumed)
         })
     }
 }

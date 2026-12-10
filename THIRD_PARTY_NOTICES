@@ -1,0 +1,23 @@
+# Third-Party Notices
+
+This file lists third-party components and their licenses that are not covered
+by the main LICENSE file.
+
+## @brainfish-ai/motorprint
+
+The motorprint JavaScript library used for bot detection in the web application
+is licensed under the MIT License.
+
+However, the machine learning model weights used by motorprint are licensed
+under the **GNU Affero General Public License v3.0 (AGPL-3.0-only)**.
+
+The AGPL-3.0 license requires that if you modify the model weights and use them
+in a network service, you must make the modified weights available to users of
+that service under the same license.
+
+**Note:** Quantum Share uses the motorprint library as-is without modifying the
+model weights. The AGPL-3.0 license applies only to the model weights component
+of motorprint, not to Quantum Share itself.
+
+For more information about motorprint's licensing, see:
+https://github.com/brainfish-ai/motorprint

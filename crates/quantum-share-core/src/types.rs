@@ -103,6 +103,10 @@ pub struct SecretMetadata {
     /// Hash of the retrieval token. Secrets stored before tokens existed have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retrieval_token_hash: Option<String>,
+    /// Whether this secret requires human verification (Turnstile) to open.
+    /// Set for secrets created via Slack to prevent automated unfurling.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 /// Recipient request for PQC mode
@@ -113,4 +117,45 @@ pub struct RecipientRequest {
     pub public_key: String,
     pub created_at: i64,
     pub expires_at: i64,
+}
+
+/// Slack request flow state for tracking DM-based secret exchanges
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SlackRequestFlow {
+    /// Links to RecipientRequest.request_id
+    pub request_id: String,
+    pub team_id: String,
+    pub sender_slack_user_id: String,
+    pub recipient_slack_user_id: String,
+    /// DM channel ID where we sent the initial message to the recipient
+    pub recipient_dm_channel: Option<String>,
+    /// Message timestamp for threading replies
+    pub recipient_dm_ts: Option<String>,
+    /// DM channel ID for sender notifications
+    pub sender_dm_channel: Option<String>,
+    /// Message timestamp for threading sender notifications
+    pub sender_dm_ts: Option<String>,
+    /// Current state of the flow
+    pub state: SlackRequestState,
+    /// When to send a nudge (if not yet nudged)
+    pub nudge_due_at: Option<i64>,
+    /// Whether we've already sent the one reminder
+    pub nudged: bool,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlackRequestState {
+    /// Initial state: recipient hasn't clicked "Receive securely"
+    Created,
+    /// Recipient generated keys and registered the request
+    RecipientReady,
+    /// Sender encrypted and uploaded the secret
+    SecretReady,
+    /// Recipient opened the secret
+    Opened,
+    /// Expired without being opened
+    Expired,
 }

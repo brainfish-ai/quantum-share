@@ -21,16 +21,35 @@ const TIMEOUT_MS = 30_000;
 /**
  * Cloudflare Turnstile, when the server turns it on. `headers()` waits for a token if the
  * check is still running. Tokens work once, so call `reset` after each request.
+ * 
+ * Uses invisible mode by default, or managed (interactive) mode when `forceInteractive` is true.
+ * When forceInteractive changes from false to true, the widget is re-rendered in managed mode.
  */
-export function useHumanCheck(siteKey: string | null | undefined) {
+export function useHumanCheck(siteKey: string | null | undefined, forceInteractive = false) {
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | undefined>(undefined);
   const token = useRef<string | null>(null);
   const waiting = useRef<((t: string | null) => void)[]>([]);
   const [failed, setFailed] = useState(false);
+  const [currentMode, setCurrentMode] = useState<'interaction-only' | 'always'>('interaction-only');
 
   useEffect(() => {
     if (!siteKey || !box.current) return;
+    
+    // Determine target mode
+    const targetMode = forceInteractive ? 'always' : 'interaction-only';
+    
+    // If widget exists and mode hasn't changed, do nothing
+    if (widget.current && targetMode === currentMode) return;
+    
+    // Mode changed: remove old widget and re-render in new mode
+    if (widget.current && targetMode !== currentMode) {
+      window.turnstile?.remove(widget.current);
+      widget.current = undefined;
+      token.current = null;
+    }
+    
+    // Render widget in target mode
     let live = true;
     const settle = (t: string | null) => {
       token.current = t;
@@ -45,11 +64,12 @@ export function useHumanCheck(siteKey: string | null | undefined) {
         if (!live || !box.current) return;
         widget.current = t.render(box.current, {
           sitekey: siteKey,
-          appearance: 'interaction-only',
+          appearance: targetMode,
           callback: settle,
           'expired-callback': () => settle(null),
           'error-callback': fail,
         });
+        setCurrentMode(targetMode);
       })
       .catch(() => live && fail());
     return () => {
@@ -57,7 +77,7 @@ export function useHumanCheck(siteKey: string | null | undefined) {
       if (widget.current) window.turnstile?.remove(widget.current);
       widget.current = undefined;
     };
-  }, [siteKey]);
+  }, [siteKey, forceInteractive]); // Removed currentMode from deps to prevent double render
 
   async function headers(): Promise<Record<string, string>> {
     if (!siteKey) return {};

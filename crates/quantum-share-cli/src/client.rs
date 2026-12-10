@@ -223,6 +223,7 @@ pub fn share(
 pub struct SecretStatus {
     pub has_passphrase: bool,
     pub one_time: bool,
+    pub requires_human_check: bool,
 }
 
 /// A secret whose link checked out, ready to open.
@@ -245,15 +246,27 @@ pub struct Opened {
 pub fn start_open(api: &Api, id: &str, key: &str) -> Result<Opening> {
     let key = base64_to_array::<32>(key).context("the key must be 32 bytes")?;
     let token = core::retrieval_token(&key);
-    let status = api.get(&format!("/api/secrets/{id}"), Some(&token))?;
+    let status_json = api.get(&format!("/api/secrets/{id}"), Some(&token))?;
+    let status = SecretStatus {
+        has_passphrase: status_json["has_passphrase"].as_bool() == Some(true),
+        one_time: status_json["one_time"].as_bool() != Some(false),
+        requires_human_check: status_json["requires_human_check"].as_bool() == Some(true),
+    };
+
+    if status.requires_human_check {
+        bail!(
+            "This secret requires human verification. Open it in your browser:\n{}/s/{}#{}",
+            api.base,
+            id,
+            bytes_to_base64(&key[..])
+        );
+    }
+
     Ok(Opening {
         id: id.to_string(),
         key,
         token,
-        status: SecretStatus {
-            has_passphrase: status["has_passphrase"].as_bool() == Some(true),
-            one_time: status["one_time"].as_bool() != Some(false),
-        },
+        status,
     })
 }
 

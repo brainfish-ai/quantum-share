@@ -9,6 +9,11 @@ export function groupFingerprint(fp: string): string {
   return fp.match(/.{1,4}/g)?.join(' ') ?? fp;
 }
 
+/** Short safety code from fingerprint for human comparison: first 8 characters */
+export function safetyCode(fp: string): string {
+  return fp.slice(0, 8).toUpperCase();
+}
+
 export function secretLink(id: string, key?: string): string {
   return `${window.location.origin}/s/${id}${key ? `#${key}` : ''}`;
 }

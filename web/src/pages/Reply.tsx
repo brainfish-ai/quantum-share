@@ -4,7 +4,8 @@ import { api, ApiError, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { forgetFragment, takeFragment } from '../lib/fragment';
-import { formatTime, groupFingerprint } from '../lib/format';
+import { formatTime, groupFingerprint, safetyCode } from '../lib/format';
+import { slackTokenRejection } from '../lib/slack';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, PageHead, PasswordInput, Spinner } from '../components/ui';
@@ -114,6 +115,22 @@ function ReplyForm({
   const [passphrase, setPassphrase] = useState('');
   const [errors, setErrors] = useState<Partial<Record<'content' | 'passphrase' | 'form', string>>>({});
   const [busy, setBusy] = useState(false);
+  const safetyCodeValue = safetyCode(fingerprint);
+  
+  // Extract and clear slack_token and slack_recipient from URL immediately (before any other state)
+  const [slackInfo] = useState<{ token: string; recipient?: string } | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const slackTok = params.get('slack_token');
+    const recipient = params.get('slack_recipient');
+    if (slackTok || recipient) {
+      // Strip Slack params from URL before anything else
+      params.delete('slack_token');
+      params.delete('slack_recipient');
+      const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', newUrl);
+    }
+    return slackTok ? { token: slackTok, recipient: recipient || undefined } : null;
+  });
 
   useEffect(() => setErrors({}), [mode]);
 
@@ -133,9 +150,15 @@ function ReplyForm({
       const isFile = mode === 'file';
       const encrypted = await crypto.encryptReply(data, status.public_key, id, isFile, usePassphrase ? passphrase : undefined);
       data.fill(0);
-      await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile });
+      const headers = slackInfo?.token ? { 'x-slack-token': slackInfo.token } : undefined;
+      await api.reply(id, token, { encrypted_data: JSON.parse(encrypted), is_file: isFile }, headers);
       onSent();
     } catch (err) {
+      const rejected = slackInfo ? slackTokenRejection(err) : null;
+      if (rejected) {
+        window.location.href = `/expired?reason=${rejected}`;
+        return;
+      }
       setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });
     } finally {
       setBusy(false);
@@ -150,22 +173,38 @@ function ReplyForm({
   return (
     <Card>
       <PageHead title="Someone asked you for a secret" scene={<IsoScene state={busy ? 'sealing' : 'idle'} item={mode} />}>
-        What you enter is encrypted in your browser for the person who sent you this link. Only their browser can
-        decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.
+        {slackInfo?.recipient ? (
+          <>@{slackInfo.recipient} is ready to receive your secret. What you enter is encrypted in your browser.
+          Only their browser can decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.</>
+        ) : (
+          <>What you enter is encrypted in your browser for the person who sent you this link. Only their browser can
+          decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.</>
+        )}
       </PageHead>
 
-      <div className="mt-6" data-testid={`fingerprint-${matches ? 'match' : 'mismatch'}`}>
-        {matches ? (
-          <Alert tone="success" title="Key fingerprint matches">
-            <span className="font-mono">{groupFingerprint(fingerprint)}</span>. If they told you their fingerprint, it
-            should be the same.
-          </Alert>
-        ) : (
-          <Alert tone="danger" title="This link has been changed">
-            The key on the server doesn't match the fingerprint in the link, so sending is turned off. Ask for a new
-            link.
-          </Alert>
+      <div className="mt-6 space-y-4">
+        {slackInfo && (
+          <div className="rounded-md border border-line-strong bg-mono-50 dark:bg-mono-900/20 p-4">
+            <div className="text-sm font-medium text-ink mb-1">Safety code</div>
+            <div className="font-mono text-2xl font-bold text-primary tracking-wider">{safetyCodeValue}</div>
+            <p className="text-xs text-ink-subtle mt-2">
+              The recipient should see this same code. If theirs is different, the link was tampered with.
+            </p>
+          </div>
         )}
+        <div data-testid={`fingerprint-${matches ? 'match' : 'mismatch'}`}>
+          {matches ? (
+            <Alert tone="success" title="Key fingerprint matches">
+              <span className="font-mono">{groupFingerprint(fingerprint)}</span>. If they told you their fingerprint, it
+              should be the same.
+            </Alert>
+          ) : (
+            <Alert tone="danger" title="This link has been changed">
+              The key on the server doesn't match the fingerprint in the link, so sending is turned off. Ask for a new
+              link.
+            </Alert>
+          )}
+        </div>
       </div>
 
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">

@@ -55,6 +55,12 @@ can't protect against, are in [docs/threat-model.md](docs/threat-model.md).
   same code as the CLI, never logs tool arguments or results, and keeps request keys in `0600` files.
   There's no hosted MCP endpoint, because it would receive plaintext and keys. A model using it sees
   the secrets it shares and opens. See [docs/mcp.md](docs/mcp.md).
+- **The Slack app never sees secrets.** When you run `/qshare` in Slack, it opens the web app in your
+  browser where you encrypt before upload. The signed, short-lived context token tells the app which
+  workspace and user you are, so it can optionally post the link to Slack after you create it. What
+  Slack can see: the link it posts and metadata (who shared with whom, when), but never the secret
+  itself, the key, or passphrases. Workspace bot tokens are encrypted at rest. See
+  [docs/slack.md](docs/slack.md).
 
 - **Email never needs the key.** "Email the link" sends the link without its key by default, and the page
   tells the sender to share the key another way. Putting the key in the email is a separate choice behind a

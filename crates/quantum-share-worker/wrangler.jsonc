@@ -24,15 +24,27 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["SecretObject", "RequestObject"]
+    },
+    // Slack request flows and their single-use link tokens (objects.rs).
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["SlackFlowsObject"]
     }
   ],
 
   "durable_objects": {
     "bindings": [
       { "name": "SECRETS", "class_name": "SecretObject" },
-      { "name": "REQUESTS", "class_name": "RequestObject" }
+      { "name": "REQUESTS", "class_name": "RequestObject" },
+      { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
     ]
   },
+  // The scheduled handler sends Slack request-flow nudges and expiry receipts.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "kv_namespaces": [
+    { "binding": "SLACK_WORKSPACES", "id": "placeholder_local_workspaces" },
+    { "binding": "SLACK_NONCES", "id": "placeholder_local_nonces" }
+  ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets-dev" }],
   // High limits so e2e suites aren't throttled locally.
   "ratelimits": [
@@ -47,12 +59,18 @@
   "env": {
     "staging": {
       "workers_dev": true,
+      "triggers": { "crons": ["*/5 * * * *"] },
       "durable_objects": {
         "bindings": [
           { "name": "SECRETS", "class_name": "SecretObject" },
-          { "name": "REQUESTS", "class_name": "RequestObject" }
+          { "name": "REQUESTS", "class_name": "RequestObject" },
+          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      "kv_namespaces": [
+        { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_STAGING_WORKSPACES_ID" },
+        { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_STAGING_NONCES_ID" }
+      ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets-staging" }],
       "ratelimits": [
         { "name": "CREATE_LIMITER", "namespace_id": "4111", "simple": { "limit": 30, "period": 60 } },
@@ -72,12 +90,18 @@
       // fallback origin qs-origin.brainfi.sh. A route on the SaaS zone that names the custom
       // hostname sends its traffic to this Worker. See docs/deploy-cloudflare.md.
       "routes": [{ "pattern": "share.brainfish.ai/*", "zone_name": "brainfi.sh" }],
+      "triggers": { "crons": ["*/5 * * * *"] },
       "durable_objects": {
         "bindings": [
           { "name": "SECRETS", "class_name": "SecretObject" },
-          { "name": "REQUESTS", "class_name": "RequestObject" }
+          { "name": "REQUESTS", "class_name": "RequestObject" },
+          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      "kv_namespaces": [
+        { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_PROD_WORKSPACES_ID" },
+        { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_PROD_NONCES_ID" }
+      ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "quantum-share-secrets" }],
       "ratelimits": [
         { "name": "CREATE_LIMITER", "namespace_id": "4121", "simple": { "limit": 30, "period": 60 } },

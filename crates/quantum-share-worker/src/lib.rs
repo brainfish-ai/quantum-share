@@ -6,14 +6,25 @@
 
 mod backend;
 mod objects;
+mod slack_backend;
+mod slack_oauth;
+mod slack_post;
 
-pub use objects::{RequestObject, SecretObject};
+pub use objects::{RequestObject, SecretObject, SlackFlowsObject};
 
-use axum::http::{header, HeaderName, HeaderValue, Response, StatusCode};
+use axum::{
+    http::{header, HeaderName, HeaderValue, Response, StatusCode},
+    routing::{get, post},
+    Router,
+};
 use backend::{EnvSettings, WorkerBackend};
-use quantum_share_server::{router, Config};
+use quantum_share_server::{router, slack::SlackConfig, slack_routes, Config};
+use std::sync::Arc;
 use tower_service::Service;
-use worker::{console_warn, event, Context, Env, HttpRequest};
+use worker::{
+    console_error, console_log, console_warn, event, Context, Env, HttpRequest, ScheduleContext,
+    ScheduledEvent,
+};
 
 const TURNSTILE_ORIGIN: &str = "https://challenges.cloudflare.com";
 
@@ -90,13 +101,69 @@ fn is_api(path: &str) -> bool {
     path == "/health" || path == "/api" || path.starts_with("/api/")
 }
 
-/// Pages that show a secret, a request or a reply, plus the API. Search engines must not index
+fn is_slack(path: &str) -> bool {
+    path == "/slack" || path.starts_with("/slack/")
+}
+
+fn slack_config_from_env(env: &Env) -> worker::Result<SlackConfig> {
+    let get = |name: &str| {
+        env.secret(name)
+            .or_else(|_| env.var(name))
+            .map(|v| v.to_string())
+    };
+
+    Ok(SlackConfig {
+        client_id: get("SLACK_CLIENT_ID")?,
+        client_secret: get("SLACK_CLIENT_SECRET")?,
+        signing_secret: get("SLACK_SIGNING_SECRET")?,
+        token_encryption_key: get("SLACK_TOKEN_ENCRYPTION_KEY")?,
+        api_base_url: env
+            .var("SLACK_API_BASE_URL")
+            .map(|v| v.to_string())
+            .unwrap_or_else(|_| "https://slack.com/api".to_string()),
+    })
+}
+
+/// Pages that show a secret, a request or a reply, plus the API and Slack endpoints. Search engines must not index
 /// them. Keep in step with nginx.conf, web/vite.config.ts and web/public/robots.txt.
 fn is_private(path: &str) -> bool {
     is_api(path)
+        || is_slack(path)
         || ["/s/", "/r/", "/requests/"]
             .iter()
             .any(|p| path.starts_with(p))
+}
+
+#[event(scheduled)]
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    // Process Slack request flow nudges every 5 minutes
+    let backend = WorkerBackend::new(env.clone());
+
+    let slack_config = match slack_config_from_env(&env) {
+        Ok(c) => c,
+        Err(e) => {
+            console_error!("Failed to load Slack config: {:?}", e);
+            return;
+        }
+    };
+
+    let public_url = env
+        .var("PUBLIC_URL")
+        .map(|v| v.to_string())
+        .unwrap_or_else(|_| "https://share.brainfish.ai".to_string());
+
+    match quantum_share_server::slack_nudges::process_nudges(&backend, &slack_config, &public_url)
+        .await
+    {
+        Ok(count) => {
+            if count > 0 {
+                console_log!("Sent {} nudges", count);
+            }
+        }
+        Err(e) => {
+            console_error!("Failed to process nudges: {:?}", e);
+        }
+    }
 }
 
 #[event(fetch)]
@@ -117,8 +184,77 @@ async fn fetch(
         }
     }
 
-    if is_api(&path) {
-        let mut app = router(WorkerBackend::new(env), config.clone());
+    if is_api(&path) || is_slack(&path) {
+        let backend = WorkerBackend::new(env.clone());
+
+        // Handle OAuth callback and post specially since axum's Handler trait is problematic
+        if path == "/slack/oauth/callback" {
+            let slack_config = slack_config_from_env(&env)?;
+            let public_url = config
+                .public_url
+                .clone()
+                .unwrap_or_else(|| "https://share.brainfish.ai".to_string());
+
+            let state = slack_routes::SlackState {
+                backend: backend.clone(),
+                config: Arc::new(slack_config),
+                public_url,
+            };
+
+            let res = slack_oauth::handle_oauth_callback(req, state).await?;
+            return Ok(secure(res, &config, &path));
+        }
+
+        if path == "/slack/post" && req.method() == "POST" {
+            let slack_config = slack_config_from_env(&env)?;
+            let public_url = config
+                .public_url
+                .clone()
+                .unwrap_or_else(|| "https://share.brainfish.ai".to_string());
+
+            let state = slack_routes::SlackState {
+                backend: backend.clone(),
+                config: Arc::new(slack_config),
+                public_url,
+            };
+
+            let res = slack_post::handle_post_to_slack(req, state).await?;
+            return Ok(secure(res.into(), &config, &path));
+        }
+
+        // Try to load Slack config for hooks in the main router
+        let slack_config_opt = slack_config_from_env(&env).ok();
+
+        let mut app = if is_slack(&path) {
+            // Build Slack-specific router
+            let slack_config = slack_config_opt.clone().ok_or_else(|| {
+                worker::Error::RustError("Slack config required for /slack routes".to_string())
+            })?;
+            let public_url = config
+                .public_url
+                .clone()
+                .unwrap_or_else(|| "https://share.brainfish.ai".to_string());
+
+            let state = slack_routes::SlackState {
+                backend: backend.clone(),
+                config: Arc::new(slack_config),
+                public_url,
+            };
+
+            Router::new()
+                .route("/slack", get(slack_routes::install_page))
+                .route("/slack/install", get(slack_routes::install_page))
+                .route("/slack/commands", post(slack_routes::slash_command))
+                .route("/slack/events", post(slack_routes::events))
+                .route("/slack/verify", post(slack_routes::verify_token))
+                .route("/slack/post", post(slack_routes::post_to_slack))
+                .route("/slack/request/receive", get(slack_routes::receive_request))
+                .route("/slack/request/compose", get(slack_routes::compose_request))
+                .route("/slack/request/open", get(slack_routes::open_request))
+                .with_state(state)
+        } else {
+            router(backend, config.clone(), slack_config_opt)
+        };
         let res = app.call(req).await?;
         return Ok(secure(res, &config, &path));
     }

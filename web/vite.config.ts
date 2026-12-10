@@ -8,6 +8,10 @@ const api = process.env.QS_API_URL ?? 'http://localhost:3000';
 const proxy = {
   '/api': { target: api, changeOrigin: true },
   '/health': { target: api, changeOrigin: true },
+  // The Slack app (install page, OAuth callback, slash commands, events and the request-flow
+  // links) is served by the API, as nginx.conf and the Worker do. A regex, so /slack-install.css
+  // stays a static file.
+  '^/slack(/|$)': { target: api, changeOrigin: true },
 };
 
 // Keep in step with nginx.conf, so the e2e suite runs under the production policy.
@@ -33,7 +37,7 @@ const securityHeaders = {
 };
 
 // Keep in step with is_private in crates/quantum-share-worker/src/lib.rs and with nginx.conf.
-const PRIVATE = /^\/(s|r|requests|api)\/|^\/health$/;
+const PRIVATE = /^\/(s|r|requests|api|slack)\/|^\/(health|slack)$/;
 const noindex: Connect.NextHandleFunction = (req, res, next) => {
   if (PRIVATE.test((req.url ?? '').split('?')[0])) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   next();

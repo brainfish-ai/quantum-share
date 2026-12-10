@@ -12,6 +12,7 @@ export interface SecretStatus {
   one_time: boolean;
   is_file: boolean;
   expires_at: number;
+  requires_human_check?: boolean;
 }
 
 export interface OpenedSecret {
@@ -24,12 +25,14 @@ export interface RequestStatus {
   expires_at: number;
   fulfilled: boolean;
   has_passphrase: boolean;
+  requires_human_check?: boolean;
 }
 
 export interface CollectedReply {
   encrypted_data: unknown;
   is_file: boolean;
   has_passphrase: boolean;
+  requires_human_check?: boolean;
 }
 
 export class ApiError extends Error {
@@ -95,8 +98,8 @@ export const api = {
   secretStatus: (id: string, token: string) =>
     request<SecretStatus>(`/api/secrets/${enc(id)}`, { headers: bearer(token) }),
 
-  openSecret: (id: string, token: string) =>
-    post<OpenedSecret>(`/api/secrets/${enc(id)}/open`, undefined, bearer(token)),
+  openSecret: (id: string, token: string, headers?: Record<string, string>) =>
+    post<OpenedSecret>(`/api/secrets/${enc(id)}/open`, undefined, { ...bearer(token), ...headers }),
 
   /** Without `key`, the email carries a link that can't open the secret on its own. */
   emailSecret: (
@@ -121,11 +124,11 @@ export const api = {
   requestStatus: (id: string, token: string) =>
     request<RequestStatus>(`/api/requests/${enc(id)}`, { headers: bearer(token) }),
 
-  reply: (id: string, token: string, body: { encrypted_data: unknown; is_file: boolean }) =>
-    post<null>(`/api/requests/${enc(id)}/reply`, body, bearer(token)),
+  reply: (id: string, token: string, body: { encrypted_data: unknown; is_file: boolean }, headers?: Record<string, string>) =>
+    post<null>(`/api/requests/${enc(id)}/reply`, body, bearer(token, headers)),
 
-  collect: (id: string, token: string) =>
-    post<CollectedReply>(`/api/requests/${enc(id)}/collect`, undefined, bearer(token)),
+  collect: (id: string, token: string, headers?: Record<string, string>) =>
+    post<CollectedReply>(`/api/requests/${enc(id)}/collect`, undefined, bearer(token, headers)),
 
   revoke: (id: string, token: string) =>
     request<null>(`/api/requests/${enc(id)}`, { method: 'DELETE', headers: bearer(token) }),

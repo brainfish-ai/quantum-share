@@ -8,6 +8,8 @@ import { decodeText, downloadFile, formatBytes, unpackFile, type FilePayload } f
 import { formatTime } from '../lib/format';
 import { IsoScene, type SceneState } from '../components/IsoScene';
 import { Alert, Card, Facts, PageHead, PasswordInput, Spinner, useCopy } from '../components/ui';
+import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
+import { createBotDetector } from '@brainfish-ai/motorprint';
 
 type Unlocked = { key: string; token: string; status: SecretStatus };
 type LoaderData = ({ id: string } & Unlocked) | { id: string; needsKey: true } | { id: string; gone: true };
@@ -133,6 +135,30 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
   const [gone, setGone] = useState(false);
   // A one-time secret is deleted when fetched, so keep what came back to retry a wrong passphrase.
   const fetched = useRef<OpenedSecret | null>(null);
+  const config = useServerConfig();
+  const [needsInteractive, setNeedsInteractive] = useState(false);
+  
+  // Run motorprint bot detection if human check is required
+  useEffect(() => {
+    if (!status.requires_human_check) return;
+    const detector = createBotDetector({
+      onScore: ({ isBot, windows, reasons }) => {
+        // Escalate to interactive challenge when:
+        // - Signals like teleportClick fire immediately (reasons other than 'motion')
+        // - Motion score alone needs multiple windows for confidence (>= 4)
+        // Once escalated, stay escalated (don't flip back)
+        if (isBot && (windows >= 4 || reasons.some((r) => r !== 'motion'))) {
+          setNeedsInteractive(true);
+        }
+      },
+    });
+    return () => {
+      detector.stop();
+    };
+  }, [status.requires_human_check]);
+
+  const siteKey = status.requires_human_check && config?.turnstile_site_key ? config.turnstile_site_key : null;
+  const humanCheck = useHumanCheck(siteKey, needsInteractive);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -143,7 +169,8 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
     setErrors({});
     setBusy(true);
     try {
-      fetched.current ??= await api.openSecret(id, token);
+      const headers = status.requires_human_check ? await humanCheck.headers() : {};
+      fetched.current ??= await api.openSecret(id, token, headers);
       const { encrypted_data, metadata } = fetched.current;
       const ctx = {
         id,
@@ -172,6 +199,7 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
     } catch (err) {
       if (err instanceof ApiError && err.notFound) setGone(true);
       else setErrors({ form: err instanceof Error ? err.message : 'Something went wrong. Try again.' });
+      if (status.requires_human_check) humanCheck.reset();
     } finally {
       setBusy(false);
     }
@@ -209,6 +237,7 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
             hint="The sender should have given you this separately."
           />
         )}
+        {status.requires_human_check && humanCheck.element}
         {errors.form && <Alert tone="danger" title="Couldn't open the secret">{errors.form}</Alert>}
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
           {busy ? <Spinner label="Decrypting" /> : status.is_file ? 'Decrypt and download' : 'Show secret'}

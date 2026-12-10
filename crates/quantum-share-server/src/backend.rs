@@ -128,4 +128,47 @@ pub trait Backend: Clone + Send + Sync + 'static {
         &self,
         request: OutboundRequest,
     ) -> impl Future<Output = Result<OutboundResponse>> + Send;
+
+    /// Stores a Slack request flow state. Fails if the request_id exists.
+    fn put_slack_request_flow(
+        &self,
+        flow: &quantum_share_core::types::SlackRequestFlow,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// Gets a Slack request flow by request_id.
+    fn get_slack_request_flow(
+        &self,
+        request_id: &str,
+    ) -> impl Future<Output = Result<Option<quantum_share_core::types::SlackRequestFlow>>> + Send;
+
+    /// Updates a Slack request flow's state. Atomic compare-and-swap on state field.
+    fn update_slack_request_flow_state(
+        &self,
+        request_id: &str,
+        expected_state: quantum_share_core::types::SlackRequestState,
+        new_state: quantum_share_core::types::SlackRequestState,
+        dm_channel: Option<String>,
+        dm_ts: Option<String>,
+    ) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Mark a Slack request flow as nudged (atomic check-and-set).
+    /// Returns true if the flow was marked (wasn't already marked), false if already marked or not found.
+    fn mark_slack_request_flow_nudged(
+        &self,
+        request_id: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Finds Slack request flows that need nudges (nudge_due_at <= now, !nudged, state matches).
+    fn find_slack_flows_needing_nudge(
+        &self,
+        now: i64,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<quantum_share_core::types::SlackRequestFlow>>> + Send;
+
+    /// Consumes a request flow token (atomic check-and-set, returns true if consumed, false if already used).
+    fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> impl Future<Output = Result<bool>> + Send;
 }

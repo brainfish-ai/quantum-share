@@ -8,11 +8,27 @@ description = "HTTP API for Quantum Share, shared by the self-hosted server and 
 
 [dependencies]
 quantum-share-core = { path = "../quantum-share-core" }
-axum = { version = "0.8", default-features = false, features = ["json"] }
+axum = { version = "0.8", default-features = false, features = ["json", "form", "query"] }
 bytes = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = "0.1"
+base64 = { workspace = true }
+# Slack integration dependencies
+hmac = "0.12"
+sha2 = "0.10"
+serde_urlencoded = "0.7"
+chacha20poly1305 = { workspace = true }
+getrandom = { workspace = true }
+html-escape = "0.2"
+urlencoding = "2.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The JavaScript clock, for Slack token and signature times in the Worker (see slack::unix_now).
+js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }

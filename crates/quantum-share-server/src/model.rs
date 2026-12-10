@@ -19,6 +19,10 @@ pub struct CreateSecretRequest {
     pub one_time: bool,
     #[serde(default)]
     pub is_file: bool,
+    /// Whether this secret is being created for posting to Slack (from Slack compose flow).
+    /// Server will mark it as requiring human verification (Turnstile) to open.
+    #[serde(default)]
+    pub slack_post_intended: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +47,8 @@ pub struct SecretStatus {
     pub one_time: bool,
     pub is_file: bool,
     pub expires_at: i64,
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 impl From<&SecretMetadata> for SecretStatus {
@@ -53,6 +59,7 @@ impl From<&SecretMetadata> for SecretStatus {
             one_time: m.one_time,
             is_file: m.is_file,
             expires_at: m.expires_at,
+            requires_human_check: m.requires_human_check,
         }
     }
 }
@@ -107,6 +114,9 @@ pub struct GetRequestResponse {
     pub fulfilled: bool,
     /// Whether the reply needs a passphrase. False until fulfilled.
     pub has_passphrase: bool,
+    /// Whether the reply requires human verification. False until fulfilled.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,12 +133,18 @@ pub struct StoredReply {
     pub is_file: bool,
     pub has_passphrase: bool,
     pub created_at: i64,
+    /// Whether this reply requires human verification (Turnstile) to collect.
+    /// Set for replies via Slack request flow to prevent automated collection.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 /// What the server tracks about a reply besides its ciphertext.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ReplyInfo {
     pub has_passphrase: bool,
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 #[derive(Debug, Deserialize)]

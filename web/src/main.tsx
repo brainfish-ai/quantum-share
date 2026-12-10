@@ -10,6 +10,7 @@ import ReplyPage, { replyLoader } from './pages/Reply';
 import HowItWorksPage from './pages/HowItWorks';
 import SecurityPage from './pages/Security';
 import ErrorPage, { NotFound } from './pages/ErrorPage';
+import ExpiredLinkPage from './pages/ExpiredLink';
 import { setHead } from './lib/head';
 import { ARTICLE, type PageMeta } from './lib/site';
 
@@ -46,6 +47,7 @@ const router = createBrowserRouter([
           },
           { path: '/requests/:id', loader: requestDetailLoader, element: <RequestDetailPage />, ...page({ title: 'Read a reply' }) },
           { path: '/r/:id', loader: replyLoader, element: <ReplyPage />, ...page({ title: 'Send a requested secret' }) },
+          { path: '/expired', element: <ExpiredLinkPage />, ...page({ title: 'Link expired or invalid' }) },
           {
             path: '/how-it-works',
             element: <HowItWorksPage />,
