@@ -757,6 +757,7 @@ async fn get_request<B: Backend>(
         expires_at: record.stored.request.expires_at,
         fulfilled: record.reply.is_some(),
         has_passphrase: record.reply.is_some_and(|r| r.has_passphrase),
+        requires_human_check: record.reply.is_some_and(|r| r.requires_human_check),
     }))
 }
 
@@ -827,14 +828,18 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
         None
     };
 
+    // Slack-originated replies require human verification to prevent automated collection
+    let requires_human_check = slack_flow_token.is_some();
     let info = ReplyInfo {
         has_passphrase: pqc.salt.is_some(),
+        requires_human_check,
     };
     let reply = StoredReply {
         is_file: payload.is_file,
         has_passphrase: info.has_passphrase,
         encrypted_data: payload.encrypted_data,
         created_at: st.backend.now(),
+        requires_human_check,
     };
     let body = Bytes::from(serde_json::to_vec(&reply)?);
     match st.backend.put_reply(&id, info, body).await? {
@@ -966,9 +971,23 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
 ) -> Result<Response> {
     let record = live_request(&st.backend, &id).await?;
     authorize(&record, &headers, Role::Owner)?;
+
+    // Replies via Slack require Turnstile verification to prevent automated collection
+    // Fail closed: if Turnstile isn't configured, the reply can't be collected (not bypassed)
+    if record.reply.is_some_and(|r| r.requires_human_check) {
+        if st.config.turnstile.is_none() {
+            return Err(ApiError::Forbidden(
+                "turnstile_required",
+                "this reply requires human verification, but Turnstile is not configured".into(),
+            ));
+        }
+        let ip = client_ip(&st.config, &headers, addr.as_deref());
+        verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+    }
 
     // Slack hook: verify and consume token FIRST (fail closed) before collecting reply
     let slack_flow_token = if let (Some(slack_cfg), Some(token_str)) = (

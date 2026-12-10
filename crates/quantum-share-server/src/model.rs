@@ -114,6 +114,9 @@ pub struct GetRequestResponse {
     pub fulfilled: bool,
     /// Whether the reply needs a passphrase. False until fulfilled.
     pub has_passphrase: bool,
+    /// Whether the reply requires human verification. False until fulfilled.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,12 +133,18 @@ pub struct StoredReply {
     pub is_file: bool,
     pub has_passphrase: bool,
     pub created_at: i64,
+    /// Whether this reply requires human verification (Turnstile) to collect.
+    /// Set for replies via Slack request flow to prevent automated collection.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 /// What the server tracks about a reply besides its ciphertext.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ReplyInfo {
     pub has_passphrase: bool,
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 #[derive(Debug, Deserialize)]

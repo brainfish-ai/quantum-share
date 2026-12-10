@@ -25,12 +25,14 @@ export interface RequestStatus {
   expires_at: number;
   fulfilled: boolean;
   has_passphrase: boolean;
+  requires_human_check?: boolean;
 }
 
 export interface CollectedReply {
   encrypted_data: unknown;
   is_file: boolean;
   has_passphrase: boolean;
+  requires_human_check?: boolean;
 }
 
 export class ApiError extends Error {

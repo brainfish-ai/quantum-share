@@ -21,6 +21,7 @@ import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
 import { Revealed, type Opened } from './Open';
+import { createBotDetector } from '@brainfish-ai/motorprint';
 
 type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown' | 'lost';
 type Row = StoredRequest & { state: State; fingerprint: string };
@@ -483,18 +484,44 @@ export function RequestDetailPage() {
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const config = useServerConfig();
+  const [needsInteractive, setNeedsInteractive] = useState(false);
   
-  // Extract and clear slack_token from URL
+  // Extract and clear slack_token from URL immediately (before any other state)
   const [slackToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('slack_token');
     if (token) {
+      // Strip slack_token from URL before anything else
       params.delete('slack_token');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
     }
     return token;
   });
+
+  // Run motorprint bot detection if human check is required (for Slack-originated replies)
+  const requiresHumanCheck = data?.status?.requires_human_check ?? false;
+  useEffect(() => {
+    if (!requiresHumanCheck) return;
+    const detector = createBotDetector({
+      onScore: ({ isBot, windows, reasons }) => {
+        // Escalate to interactive challenge when:
+        // - Signals like teleportClick fire immediately (reasons other than 'motion')
+        // - Motion score alone needs multiple windows for confidence (>= 4)
+        // Once escalated, stay escalated (don't flip back)
+        if (isBot && (windows >= 4 || reasons.some((r) => r !== 'motion'))) {
+          setNeedsInteractive(true);
+        }
+      },
+    });
+    return () => {
+      detector.stop();
+    };
+  }, [requiresHumanCheck]);
+
+  const siteKey = requiresHumanCheck && config?.turnstile_site_key ? config.turnstile_site_key : null;
+  const humanCheck = useHumanCheck(siteKey, needsInteractive);
 
   if (opened) {
     return (
@@ -542,7 +569,10 @@ export function RequestDetailPage() {
     try {
       let reply = (await loadRequests()).find((r) => r.id === stored.id)?.reply;
       if (!reply) {
-        const headers = slackToken ? { 'x-slack-token': slackToken } : undefined;
+        // Get human check headers if required (for Slack-originated replies)
+        const headers = status.requires_human_check 
+          ? { ...await humanCheck.headers(), ...(slackToken ? { 'x-slack-token': slackToken } : {}) }
+          : slackToken ? { 'x-slack-token': slackToken } : undefined;
         reply = await api.collect(stored.id, stored.token!, headers);
         await saveReply(stored.id, reply);
       }
@@ -571,6 +601,7 @@ export function RequestDetailPage() {
         return;
       }
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
+      if (status.requires_human_check) humanCheck.reset();
     } finally {
       setBusy(false);
     }
@@ -592,6 +623,7 @@ export function RequestDetailPage() {
             hint="The sender added a passphrase. They should have given it to you separately."
           />
         )}
+        {status.requires_human_check && humanCheck.element}
         {!status.has_passphrase && error && <Alert tone="danger">{error}</Alert>}
         <button type="submit" className="btn-primary w-full sm:w-auto" disabled={busy}>
           {busy ? <Spinner label="Decrypting" /> : 'Decrypt reply'}
