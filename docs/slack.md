@@ -37,7 +37,7 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 
 - **Keys stay in the URL fragment.** Browsers don't send the part after `#` to servers, and Slack's link previews can't burn one-time secrets because the web app asks for confirmation before decrypting.
 
-- **Context tokens are signed and short-lived.** When you click the button from `/qshare`, the app creates a signed token that identifies your workspace, your user, and optionally the target channel or person. The token expires after 5 minutes and can only be used once. It opens the web app with that context pre-filled, so after you encrypt and create the link, the app can post it to the right place.
+- **Context tokens are signed and short-lived.** When you click the button from `/qshare`, the app creates a signed token that identifies your workspace, your user, and optionally the target channel or person. The token expires after 5 minutes and can only be used once. It opens the web app with that context pre-filled, so after you encrypt and create the link, the app can optionally "Post to Slack" for you.
 
 - **Workspace bot tokens are encrypted at rest with XChaCha20-Poly1305 authenticated encryption.** When a workspace installs the app via OAuth, the Worker encrypts its bot token before storing it in KV. Each token is bound to its `team_id` as associated data, uses a fresh random nonce, and includes authentication tags that reject any tampering. The token is only decrypted when the app needs to post a message on behalf of that workspace.
 
@@ -45,18 +45,22 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 
 ## What Slack can see
 
-Slack can see:
+**When you post a link through "Post to Slack":**
 
-- The one-time link when it's posted to a channel or DM (the link itself, not the key or the secret).
+- The **complete URL including the key fragment after #** passes through Slack and our Worker in transit. This is inherent to posting: Slack must receive the complete URL to post it.
 - Metadata: who ran `/qshare`, in which channel, and when.
 - The fact that someone requested a secret from someone else.
 
-Slack **cannot** see:
+**When you don't post through Slack (just create the link and share it elsewhere):**
 
-- The secret itself (encrypted in your browser before upload).
-- The encryption key (travels in the URL fragment, which browsers don't send).
-- Passphrases.
-- File names or file contents (encrypted).
+- Slack sees only the slash command invocation and metadata (who, when, where).
+- The link itself, the key fragment, and the secret stay out of Slack.
+
+**What Slack cannot see (even when posting):**
+
+- The secret itself is encrypted in your browser before upload. Quantum Share stores only ciphertext.
+- Passphrases you add to secrets.
+- File names or file contents (all encrypted).
 
 ## Installing the app
 
@@ -180,7 +184,7 @@ Before going live:
 
 ## Troubleshooting
 
-**What about the "server never sees plaintext or keys" claim?**
+**How does the "Post to Slack" feature work?**
 
 Secrets are encrypted in your browser before upload. Quantum Share stores only ciphertext at rest. However, when you post a link through Slack, the complete URL (including the key fragment after #) passes through Slack and our server in transit, so the posted link can be decrypted. This is inherent to posting: Slack must receive the complete URL to post it.
 

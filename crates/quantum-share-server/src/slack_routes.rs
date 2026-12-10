@@ -94,153 +94,31 @@ pub async fn install_page<B: SlackBackend>(
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Add Quantum Share to Slack · Quantum Share by Brainfish</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&display=swap');
-        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-            line-height: 1.6;
-            color: #171717;
-            background: #fcfff7;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-        }}
-        .header {{
-            border-bottom: 1px solid #e5e5e5;
-            background: #fcfff7;
-            padding: 12px 16px;
-        }}
-        .header-inner {{
-            max-width: 1280px;
-            margin: 0 auto;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }}
-        .logo {{
-            width: 28px;
-            height: 28px;
-        }}
-        .site-name {{
-            font-family: 'Fraunces', serif;
-            font-size: 18px;
-            font-weight: 700;
-            line-height: 1;
-            color: #171717;
-        }}
-        .site-brand {{
-            font-size: 14px;
-            color: #737373;
-            font-weight: 400;
-        }}
-        main {{
-            flex: 1;
-            max-width: 640px;
-            margin: 0 auto;
-            padding: 48px 24px;
-            width: 100%;
-        }}
-        h1 {{
-            font-family: 'Fraunces', serif;
-            font-size: 2em;
-            margin-bottom: 24px;
-            font-weight: 700;
-            color: #171717;
-        }}
-        @media (max-width: 640px) {{
-            h1 {{ font-size: 1.5em; }}
-        }}
-        p {{
-            margin-bottom: 1em;
-            color: #525252;
-        }}
-        ul {{
-            margin: 0 0 1.5em 1.5em;
-            color: #525252;
-        }}
-        li {{
-            margin-bottom: 0.5em;
-        }}
-        .slack-btn {{
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            background: #4A154B;
-            color: white;
-            padding: 12px 24px;
-            text-decoration: none;
-            border-radius: 6px;
-            font-weight: 600;
-            margin: 24px 0;
-            transition: background 0.2s;
-            border: 1px solid #4A154B;
-        }}
-        .slack-btn:hover {{
-            background: #611f69;
-            border-color: #611f69;
-        }}
-        .slack-btn:focus {{
-            outline: 2px solid #4A154B;
-            outline-offset: 2px;
-        }}
-        .slack-logo {{
-            width: 20px;
-            height: 20px;
-        }}
-        .security-note {{
-            margin-top: 40px;
-            padding: 20px;
-            background: #f5f5f4;
-            border-left: 4px solid #65a30d;
-            font-size: 0.95em;
-            border-radius: 4px;
-        }}
-        .security-note strong {{
-            color: #171717;
-            font-weight: 600;
-        }}
-        a.link {{
-            color: #65a30d;
-            text-decoration: none;
-            font-weight: 500;
-        }}
-        a.link:hover {{
-            text-decoration: underline;
-        }}
-        footer {{
-            border-top: 1px solid #e5e5e5;
-            background: #fcfff7;
-            padding: 24px 16px;
-            text-align: center;
-            font-size: 14px;
-            color: #737373;
-        }}
-        footer a {{
-            color: #65a30d;
-            text-decoration: none;
-            font-weight: 500;
-        }}
-        footer a:hover {{
-            text-decoration: underline;
-        }}
-    </style>
+    <link rel="stylesheet" href="/slack-install.css">
 </head>
 <body>
     <header class="header">
         <div class="header-inner">
-            <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-                <polygon points="32,2.5 57.55,17.25 32,32 6.45,17.25" fill="#A3E635"/>
-                <polygon points="6.45,17.25 32,32 32,61.5 6.45,46.75" fill="#FFFFFF"/>
-                <polygon points="32,32 57.55,17.25 57.55,46.75 32,61.5" fill="#3F5304"/>
-                <path d="M6.45 39.38L32 54.13M12.84 50.44L12.84 20.94M6.45 32L32 46.75M19.23 54.13L19.23 24.63M6.45 24.63L32 39.38M25.61 57.81L25.61 28.31" stroke="#A3A3A3" stroke-width="0.8"/>
-                <path d="M32 54.13L57.55 39.38M38.39 57.81L38.39 28.31M32 46.75L57.55 32M44.77 54.13L44.77 24.63M32 39.38L57.55 24.63M51.16 50.44L51.16 20.94" stroke="#A3E635" stroke-width="0.8" stroke-opacity="0.55"/>
-                <ellipse cx="32" cy="17.25" rx="12.77" ry="7.38" stroke="#171717" stroke-width="1.7"/>
-                <ellipse cx="32" cy="17.25" rx="3.32" ry="1.92" fill="#171717"/>
-                <circle cx="41.79" cy="12.51" r="2.3" fill="#FFFFFF" stroke="#171717" stroke-width="1.36"/>
-                <path d="M32,2.5 L57.55,17.25 L57.55,46.75 L32,61.5 L6.45,46.75 L6.45,17.25Z M6.45,17.25 L32,32 L57.55,17.25 M32,32 L32,61.5" stroke="#171717" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-            </svg>
-            <span class="site-name">Quantum Share <span class="site-brand">by Brainfish</span></span>
+            <a href="/" class="header-brand">
+                <svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+                    <polygon points="32,2.5 57.55,17.25 32,32 6.45,17.25" fill="#A3E635"/>
+                    <polygon points="6.45,17.25 32,32 32,61.5 6.45,46.75" fill="#FFFFFF"/>
+                    <polygon points="32,32 57.55,17.25 57.55,46.75 32,61.5" fill="#3F5304"/>
+                    <path d="M6.45 39.38L32 54.13M12.84 50.44L12.84 20.94M6.45 32L32 46.75M19.23 54.13L19.23 24.63M6.45 24.63L32 39.38M25.61 57.81L25.61 28.31" stroke="#A3A3A3" stroke-width="0.8"/>
+                    <path d="M32 54.13L57.55 39.38M38.39 57.81L38.39 28.31M32 46.75L57.55 32M44.77 54.13L44.77 24.63M32 39.38L57.55 24.63M51.16 50.44L51.16 20.94" stroke="#A3E635" stroke-width="0.8" stroke-opacity="0.55"/>
+                    <ellipse cx="32" cy="17.25" rx="12.77" ry="7.38" stroke="#171717" stroke-width="1.7"/>
+                    <ellipse cx="32" cy="17.25" rx="3.32" ry="1.92" fill="#171717"/>
+                    <circle cx="41.79" cy="12.51" r="2.3" fill="#FFFFFF" stroke="#171717" stroke-width="1.36"/>
+                    <path d="M32,2.5 L57.55,17.25 L57.55,46.75 L32,61.5 L6.45,46.75 L6.45,17.25Z M6.45,17.25 L32,32 L57.55,17.25 M32,32 L32,61.5" stroke="#171717" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+                </svg>
+                <span class="site-name">Quantum Share <span class="site-brand">by Brainfish</span></span>
+            </a>
+            <nav class="header-nav">
+                <a href="/" class="nav-link">Send</a>
+                <a href="/request" class="nav-link">Request</a>
+                <a href="/how-it-works" class="nav-link">How it works</a>
+                <a href="/security" class="nav-link">Security</a>
+            </nav>
         </div>
     </header>
     
@@ -273,6 +151,8 @@ pub async fn install_page<B: SlackBackend>(
     
     <footer>
         Made by <a href="https://brainfish.ai">Brainfish</a> · 
+        <a href="/">Send</a> · 
+        <a href="/request">Request</a> · 
         <a href="/how-it-works">How it works</a> · 
         <a href="/security">Security</a> · 
         <a href="https://github.com/brainfish-ai/quantum-share">Source code</a>
@@ -498,32 +378,18 @@ pub struct VerifyTokenResponse {
 }
 
 pub async fn verify_token<B: SlackBackend>(
-    State(state): State<SlackState<B>>,
+    State(_state): State<SlackState<B>>,
     Json(payload): Json<VerifyTokenRequest>,
 ) -> Result<Json<VerifyTokenResponse>> {
-    match verify_context_token(&state.config, &payload.token) {
-        Ok(context) => {
-            // Check if token was already used (single-use)
-            if !state
-                .backend
-                .mark_context_token_used(&context.nonce)
-                .await?
-            {
-                return Ok(Json(VerifyTokenResponse {
-                    valid: false,
-                    workspace_id: None,
-                    user_id: None,
-                    target: None,
-                }));
-            }
-
-            Ok(Json(VerifyTokenResponse {
-                valid: true,
-                workspace_id: Some(context.workspace_id),
-                user_id: Some(context.user_id),
-                target: context.target,
-            }))
-        }
+    // Verify token WITHOUT consuming it (check signature, expiry, binding only)
+    // The token will be consumed atomically by /slack/post when it's actually used
+    match verify_context_token(&_state.config, &payload.token) {
+        Ok(context) => Ok(Json(VerifyTokenResponse {
+            valid: true,
+            workspace_id: Some(context.workspace_id),
+            user_id: Some(context.user_id),
+            target: context.target,
+        })),
         Err(_) => Ok(Json(VerifyTokenResponse {
             valid: false,
             workspace_id: None,
