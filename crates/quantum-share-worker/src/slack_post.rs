@@ -32,12 +32,13 @@ pub async fn handle_post_to_slack(
     let payload: PostToSlackRequest = serde_json::from_str(&body_text)
         .map_err(|e| worker::Error::RustError(format!("json parse: {e}")))?;
 
+    let api_base_url = state.config.api_base_url.clone();
     match post_to_slack_shared(state, payload).await {
         Ok(ctx) => {
             let channel = if let Some(ch) = ctx.channel {
                 ch
             } else {
-                match open_dm_worker(&ctx.bot_token, &ctx.user_id).await {
+                match open_dm_worker(&ctx.bot_token, &ctx.user_id, &api_base_url).await {
                     Ok(ch) => ch,
                     Err(e) => {
                         // Log error type only, never the link or user data
@@ -52,7 +53,7 @@ pub async fn handle_post_to_slack(
                 }
             };
 
-            match post_message_worker(&ctx.bot_token, &channel, &ctx.link).await {
+            match post_message_worker(&ctx.bot_token, &channel, &ctx.link, &api_base_url).await {
                 Ok(()) => Response::ok(""),
                 Err(e) => {
                     // Log error type only, never the link
@@ -79,7 +80,11 @@ pub async fn handle_post_to_slack(
     }
 }
 
-async fn open_dm_worker(bot_token: &str, user_id: &str) -> Result<String, ApiError> {
+async fn open_dm_worker(
+    bot_token: &str,
+    user_id: &str,
+    api_base_url: &str,
+) -> Result<String, ApiError> {
     let mut init = worker::RequestInit::new();
     init.with_method(worker::Method::Post);
 
@@ -98,8 +103,8 @@ async fn open_dm_worker(bot_token: &str, user_id: &str) -> Result<String, ApiErr
     let body = worker::js_sys::Uint8Array::from(body_json.to_string().as_bytes());
     init.with_body(Some(body.into()));
 
-    let url = "https://slack.com/api/conversations.open";
-    let req = worker::Request::new_with_init(url, &init)
+    let url = format!("{}/conversations.open", api_base_url);
+    let req = worker::Request::new_with_init(&url, &init)
         .map_err(|e| ApiError::internal(format!("request create: {e}")))?;
 
     let mut response = Fetch::Request(req).send().await.map_err(|_e| {
@@ -137,7 +142,12 @@ async fn open_dm_worker(bot_token: &str, user_id: &str) -> Result<String, ApiErr
     Ok(channel_id)
 }
 
-async fn post_message_worker(bot_token: &str, channel: &str, text: &str) -> Result<(), ApiError> {
+async fn post_message_worker(
+    bot_token: &str,
+    channel: &str,
+    text: &str,
+    api_base_url: &str,
+) -> Result<(), ApiError> {
     let mut init = worker::RequestInit::new();
     init.with_method(worker::Method::Post);
 
@@ -159,8 +169,8 @@ async fn post_message_worker(bot_token: &str, channel: &str, text: &str) -> Resu
     let body = worker::js_sys::Uint8Array::from(body_json.to_string().as_bytes());
     init.with_body(Some(body.into()));
 
-    let url = "https://slack.com/api/chat.postMessage";
-    let req = worker::Request::new_with_init(url, &init)
+    let url = format!("{}/chat.postMessage", api_base_url);
+    let req = worker::Request::new_with_init(&url, &init)
         .map_err(|e| ApiError::internal(format!("request create: {e}")))?;
 
     let mut response = Fetch::Request(req).send().await.map_err(|_e| {

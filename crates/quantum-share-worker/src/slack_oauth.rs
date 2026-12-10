@@ -17,8 +17,6 @@ use worker::{Fetch, HttpRequest};
 
 use crate::backend::WorkerBackend;
 
-const SLACK_API_BASE: &str = "https://slack.com/api";
-
 #[derive(Deserialize)]
 struct OAuthAccessResponse {
     ok: bool,
@@ -101,7 +99,7 @@ where
     let body = worker::js_sys::Uint8Array::from(form_data.as_bytes());
     init.with_body(Some(body.into()));
 
-    let url = format!("{}/oauth.v2.access", SLACK_API_BASE);
+    let url = format!("{}/oauth.v2.access", state.config.api_base_url);
     let req = worker::Request::new_with_init(&url, &init)
         .map_err(|e| ApiError::internal(format!("request create: {e}")))?;
 
