@@ -64,12 +64,12 @@ test.describe('Turnstile @desktop-only', () => {
     // Create the secret
     await page.click('button[type="submit"]');
     
-    // Wait for the result screen
-    await page.waitForSelector('[data-testid="secret-link"]', { timeout: 10000 });
+    // Wait for navigation to the result page or for Slack panel to appear
+    await page.waitForURL(/\/s\/[^#]+#/, { timeout: 10000 });
     
-    // Extract the secret ID from the link
-    const linkText = await page.locator('[data-testid="secret-link"]').first().inputValue();
-    const match = linkText.match(/\/s\/([^#]+)#/);
+    // Extract the secret ID from the URL
+    const url = page.url();
+    const match = url.match(/\/s\/([^#]+)#/);
     expect(match).toBeTruthy();
     const secretId = match![1];
     
