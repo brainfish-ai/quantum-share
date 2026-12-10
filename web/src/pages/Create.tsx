@@ -299,23 +299,59 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
 
           {slackContext && !slackPosted && (
             <div className="rounded-md border border-line p-4">
-              <p className="mb-3 text-sm text-ink-subtle">
-                {slackContext.context.target
-                  ? `Post this link to Slack ${slackContext.context.target.startsWith('C') ? 'channel' : 'DM'}`
-                  : 'Send this link via Slack DM'}
-              </p>
+              {/* Slack context banner */}
+              <div className="mb-4 flex items-center gap-2 text-sm text-ink-subtle">
+                <svg className="size-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M6 15a2 2 0 0 1-2 2 2 2 0 0 1-2-2 2 2 0 0 1 2-2h2v2zm1 0a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-5z"/>
+                  <path d="M9 6a2 2 0 0 1-2-2 2 2 0 0 1 2-2 2 2 0 0 1 2 2v2H9zm0 1a2 2 0 0 1 2 2 2 2 0 0 1-2 2H4a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5z"/>
+                  <path d="M18 9a2 2 0 0 1 2-2 2 2 0 0 1 2 2 2 2 0 0 1-2 2h-2V9zm-1 0a2 2 0 0 1-2 2 2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5z"/>
+                  <path d="M15 18a2 2 0 0 1 2 2 2 2 0 0 1-2 2 2 2 0 0 1-2-2v-2h2zm0-1a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-5z"/>
+                </svg>
+                <span>
+                  From Slack · for sharing in{' '}
+                  {slackContext.context.target
+                    ? slackContext.context.target.startsWith('C')
+                      ? 'a channel'
+                      : 'a DM'
+                    : 'Slack'}
+                </span>
+              </div>
+
+              {/* Primary action: Post to Slack */}
               <button
                 type="button"
-                className="btn-primary w-full"
+                className="btn-primary w-full mb-3"
                 onClick={handlePostToSlack}
                 disabled={slackPosting}
               >
-                {slackPosting ? <Spinner label="Posting" /> : 'Post to Slack'}
+                {slackPosting ? (
+                  <Spinner label="Posting" />
+                ) : slackContext.context.target ? (
+                  slackContext.context.target.startsWith('C') ? (
+                    'Post to channel'
+                  ) : (
+                    'Send DM'
+                  )
+                ) : (
+                  'Post to Slack'
+                )}
               </button>
+
+              {/* Secondary action: Copy link instead */}
+              <CopyField label="Or copy link instead" value={full} />
+
+              {/* Info about key transit */}
+              <Alert tone="info" title="What happens when you post">
+                The link, including its key, goes through Slack and our server on its way to the channel. We never
+                store or log it. Choose "Copy link instead" if you'd rather nothing but your own browser touch the key.
+              </Alert>
+
               {slackError && (
-                <Alert tone="danger" title="Failed to post">
-                  {slackError}
-                </Alert>
+                <div className="mt-3">
+                  <Alert tone="danger" title="Failed to post">
+                    {slackError}
+                  </Alert>
+                </div>
               )}
             </div>
           )}
