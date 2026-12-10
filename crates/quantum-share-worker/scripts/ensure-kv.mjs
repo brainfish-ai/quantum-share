@@ -1,12 +1,12 @@
-// Makes sure the Slack KV namespaces exist for a deploy target, then writes their IDs into
-// wrangler.jsonc in the CI workspace. The deploy workflow runs it before `wrangler deploy`:
+// Checks the Slack KV namespace IDs for a deploy target before `wrangler deploy`:
 //   node scripts/ensure-kv.mjs production
 //
-// The repository keeps marker IDs (REPLACE_WITH_STAGING_*_ID, REPLACE_WITH_PROD_*_ID) so that
-// nothing account-specific is committed. This script looks the namespaces up by title, creates
-// them only when they are missing (so reruns reuse them), swaps the markers for the real IDs and
-// fails if any marker is left in the resolved config for that target. It uses
-// CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and never prints either.
+// wrangler.jsonc has the real IDs committed, and then this only checks that no placeholder is left,
+// with no Cloudflare API call (so the deploy token needs no KV permission). If a binding has a
+// marker ID instead (REPLACE_WITH_STAGING_*_ID, REPLACE_WITH_PROD_*_ID), it looks the namespace up
+// by title, creates it only when it's missing (so reruns reuse it) and writes its ID into
+// wrangler.jsonc in the CI workspace. That path uses CLOUDFLARE_API_TOKEN and
+// CLOUDFLARE_ACCOUNT_ID, never prints either, and needs Workers KV Storage: Edit.
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -71,14 +71,18 @@ export async function ensure(api, name, log = console.log) {
   return found[0].id;
 }
 
-// Swaps each marker for its ID. Throws if a marker is missing, which means wrangler.jsonc changed
-// shape and this script needs to follow.
+// The bindings whose ID is still a marker for this target.
+export function pending(text, env) {
+  return Object.keys(BINDINGS).filter((binding) => text.includes(`"${marker(env, binding)}"`));
+}
+
+// Swaps the marker of each binding in `ids` for its ID. Throws if a marker is missing.
 export function substitute(text, env, ids) {
   let out = text;
-  for (const binding of Object.keys(BINDINGS)) {
+  for (const [binding, id] of Object.entries(ids)) {
     const m = marker(env, binding);
     if (!out.includes(`"${m}"`)) throw new Error(`wrangler.jsonc has no "${m}" for ${binding}`);
-    out = out.replaceAll(`"${m}"`, JSON.stringify(ids[binding]));
+    out = out.replaceAll(`"${m}"`, JSON.stringify(id));
   }
   return out;
 }
@@ -88,32 +92,42 @@ export function leftovers(config) {
   return [...JSON.stringify(config).matchAll(/REPLACE_WITH_[A-Z_]+|placeholder_local_[a-z_]+/g)].map((m) => m[0]);
 }
 
+// `api` is a function that returns the KV client, so it's only made (and the token only needed)
+// when there is a namespace to look up.
 export async function main(env, { file = 'wrangler.jsonc', readConfig, api, log = console.log } = {}) {
   if (!PREFIX[env]) throw new Error(`usage: node scripts/ensure-kv.mjs ${Object.keys(PREFIX).join('|')}`);
+  const text = await readFile(file, 'utf8');
+  const todo = pending(text, env);
   const ids = {};
-  for (const binding of Object.keys(BINDINGS)) ids[binding] = await ensure(api, title(env, binding), log);
-  await writeFile(file, substitute(await readFile(file, 'utf8'), env, ids));
+  if (todo.length) {
+    const kv = api();
+    for (const binding of todo) ids[binding] = await ensure(kv, title(env, binding), log);
+    await writeFile(file, substitute(text, env, ids));
+  }
 
   // Read it back the way wrangler will, which also proves the file is still valid JSONC.
   const config = readConfig(file, env);
   const bound = Object.fromEntries((config.kv_namespaces ?? []).map((k) => [k.binding, k.id]));
   for (const binding of Object.keys(BINDINGS)) {
-    if (bound[binding] !== ids[binding]) throw new Error(`${binding} resolves to the wrong KV namespace for ${env}`);
+    if (!bound[binding]) throw new Error(`${binding} has no KV namespace for ${env}`);
+    if (ids[binding] && bound[binding] !== ids[binding]) throw new Error(`${binding} resolves to the wrong KV namespace for ${env}`);
   }
   const left = leftovers(config);
   if (left.length) throw new Error(`wrangler.jsonc still has placeholders for ${env}: ${[...new Set(left)].join(', ')}`);
-  log(`KV namespaces are set for ${env}: ${Object.keys(BINDINGS).join(', ')}`);
+  log(todo.length
+    ? `KV namespaces are set for ${env}: ${Object.keys(BINDINGS).join(', ')}`
+    : `KV namespaces for ${env} are in wrangler.jsonc already, nothing to set up`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
-  if (!token || !account) {
-    console.error('::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set');
-    process.exit(1);
-  }
+  const api = () => {
+    if (!token || !account) throw new Error('CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set to set up KV namespaces');
+    return client({ token, account });
+  };
   const { unstable_readConfig } = await import('wrangler');
   main(process.argv[2], {
-    api: client({ token, account }),
+    api,
     readConfig: (file, env) => unstable_readConfig({ config: file, env }),
   }).catch((err) => {
     console.error(`::error::${err.message}`);

@@ -180,10 +180,10 @@ Add three **repository secrets** in GitHub (**Settings** > **Secrets and variabl
 
 Then run the Deploy workflow (it runs for staging on every push to `main`, and for production with each release). That's all. The deploy does the rest:
 
-- **KV namespaces**: it creates `quantum-share-<env>-SLACK_WORKSPACES` and `quantum-share-<env>-SLACK_NONCES` if they don't exist, and wires them in. Don't put KV IDs in `wrangler.jsonc`.
+- **KV namespaces**: `quantum-share-<env>-SLACK_WORKSPACES` and `quantum-share-<env>-SLACK_NONCES` already exist, and their IDs are in `wrangler.jsonc`.
 - **Encryption key**: it makes `SLACK_TOKEN_ENCRYPTION_KEY` itself the first time and never changes it afterwards, so installed workspaces keep working. Don't add it as a GitHub secret.
 - **Cron and Durable Object**: already in `wrangler.jsonc`.
-- The deploy token needs **Account > Workers KV Storage > Edit** ([docs/deploy-cloudflare.md](deploy-cloudflare.md)).
+- On a new Cloudflare account, the deploy can create the KV namespaces too; see [docs/deploy-cloudflare.md](deploy-cloudflare.md).
 
 Until all three secrets are set, Slack stays off: `/slack/*` answers `503` with `{"error":"slack_not_configured","message":"Slack not configured"}` and the rest of the site works as normal. The same GitHub secrets go to staging and production, so give staging its own Slack app if you want to test there without touching the production one.
 

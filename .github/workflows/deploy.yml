@@ -113,11 +113,12 @@ jobs:
         working-directory: crates/quantum-share-worker
         run: node check-config.mjs "$TARGET"
 
-      # wrangler.jsonc keeps marker IDs for the Slack KV namespaces. This finds each namespace by
-      # title (quantum-share-<env>-<BINDING>), creates it only if it's missing, and writes the real
-      # IDs into wrangler.jsonc in this runner's checkout. It fails if any marker is left, so reruns
-      # are safe and a deploy never goes out with a placeholder. The token needs Workers KV Storage: Edit.
-      - name: Set up the Slack KV namespaces
+      # The Slack KV namespace IDs are committed in wrangler.jsonc, so this only checks that no
+      # placeholder is left, with no Cloudflare API call. If a binding has a REPLACE_WITH_* marker
+      # instead, it finds the namespace by title (quantum-share-<env>-<BINDING>), creates it only if
+      # it's missing and writes its ID into this runner's checkout; only that path needs the token
+      # to have Workers KV Storage: Edit. A deploy never goes out with a placeholder.
+      - name: Check the Slack KV namespaces
         working-directory: crates/quantum-share-worker
         run: node scripts/ensure-kv.mjs "$TARGET"
 

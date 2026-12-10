@@ -127,7 +127,7 @@ Create a token at **My Profile** > **API Tokens** > **Create Custom Token**:
 | --- | --- |
 | Account > Workers Scripts | Edit |
 | Account > Workers R2 Storage | Edit |
-| Account > Workers KV Storage | Edit, for the Slack namespaces |
+| Account > Workers KV Storage | Edit, only if a Slack KV ID in `wrangler.jsonc` is a `REPLACE_WITH_*` marker |
 | Account > Account Settings | Read |
 | Zone > Workers Routes | Edit, for the SaaS zone only |
 | Zone > Zone | Read, for the SaaS zone only |
@@ -199,9 +199,11 @@ Secrets are uploaded with each deploy, from the GitHub secrets, through a file o
 
 Slack needs nothing else by hand ([docs/slack.md](slack.md)). Each deploy also:
 
-- Finds the two KV namespaces (`quantum-share-<env>-SLACK_WORKSPACES` and `-SLACK_NONCES`), creates them if they
-  don't exist, and puts their IDs into `wrangler.jsonc` in the runner's checkout (`scripts/ensure-kv.mjs`). The
-  repository keeps `REPLACE_WITH_*` markers, and the step fails if one is left. Reruns reuse the namespaces.
+- Checks the Slack KV namespaces (`scripts/ensure-kv.mjs`). Their IDs (`quantum-share-<env>-SLACK_WORKSPACES` and
+  `-SLACK_NONCES`) are committed in `wrangler.jsonc`, so normally this makes no Cloudflare API call. For a new
+  account, put back a `REPLACE_WITH_STAGING_*_ID` or `REPLACE_WITH_PROD_*_ID` marker: the step then finds or
+  creates the namespace and fills in its ID in the runner's checkout, which needs the token's Workers KV Storage:
+  Edit permission. Either way the step fails if a placeholder is left.
 - Makes `SLACK_TOKEN_ENCRYPTION_KEY` (32 random bytes, hex) the first time all three Slack secrets are set, and
   never replaces it, because a new key couldn't decrypt the bot tokens already stored. If the key is lost on
   purpose, delete it with `wrangler secret delete`, deploy, and have each workspace reinstall the app.
