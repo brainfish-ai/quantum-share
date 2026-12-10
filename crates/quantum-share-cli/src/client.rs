@@ -223,7 +223,6 @@ pub fn share(
 pub struct SecretStatus {
     pub has_passphrase: bool,
     pub one_time: bool,
-    #[serde(default)]
     pub requires_human_check: bool,
 }
 
@@ -253,12 +252,16 @@ pub fn start_open(api: &Api, id: &str, key: &str) -> Result<Opening> {
         one_time: status_json["one_time"].as_bool() != Some(false),
         requires_human_check: status_json["requires_human_check"].as_bool() == Some(true),
     };
-    
+
     if status.requires_human_check {
-        bail!("This secret requires human verification. Open it in your browser:\n{}/s/{}#{}", 
-            api.base, id, bytes_to_base64(&key));
+        bail!(
+            "This secret requires human verification. Open it in your browser:\n{}/s/{}#{}",
+            api.base,
+            id,
+            bytes_to_base64(&key[..])
+        );
     }
-    
+
     Ok(Opening {
         id: id.to_string(),
         key,
