@@ -353,8 +353,20 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         ));
     }
 
-    // Check for secret-like text in the command line
+    // Parse target (@user or #channel) first
+    let target = if text.starts_with("<@") || text.starts_with("<#") {
+        let end = text.find('>').unwrap_or(text.len());
+        Some(text[2..end].split('|').next().unwrap_or("").to_string())
+    } else {
+        None
+    };
+
+    // Check for user mention (request flow)
+    let is_user_mention = target.is_some() && !text.starts_with("<#");
+
+    // Check for secret-like text in the command line (but NOT user mentions)
     if !text.is_empty()
+        && !is_user_mention
         && (text.len() > 20
             || text.contains("password")
             || text.contains("secret")
@@ -367,17 +379,6 @@ pub async fn slash_command<B: Backend + SlackBackend>(
              it opens the web app where you encrypt before upload.",
         )));
     }
-
-    // Parse target (@user or #channel)
-    let target = if text.starts_with("<@") || text.starts_with("<#") {
-        let end = text.find('>').unwrap_or(text.len());
-        Some(text[2..end].split('|').next().unwrap_or("").to_string())
-    } else {
-        None
-    };
-
-    // Check for user mention (request flow)
-    let is_user_mention = target.is_some() && !text.starts_with("<#");
 
     if is_user_mention {
         // DM-based request flow: initiate the flow and DM the recipient
