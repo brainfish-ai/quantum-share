@@ -3,8 +3,6 @@ import { createHmac } from 'crypto';
 import { otherBrowser } from './helpers';
 
 const SLACK_SIGNING_SECRET = 'test_signing_secret_32chars_long';
-const SLACK_CLIENT_ID = 'test_client_id';
-const SLACK_CLIENT_SECRET = 'test_client_secret';
 const API_BASE = process.env.VITE_API_BASE || 'http://127.0.0.1:3000';
 const MOCK_SLACK_BASE = 'http://127.0.0.1:4011';
 
@@ -188,7 +186,7 @@ test.describe('Slack request flow full integration', () => {
     await recipientFinal.context.close();
   });
 
-  test('token replay gives 403 and redirects to /expired?reason=used', async ({ page, browser }, info) => {
+  test('token replay gives 403 and redirects to /expired?reason=used', async ({ page }) => {
     // This test requires full setup: seed workspace, create flow, consume token, replay
     // For now, we test the basic redirect behavior
     

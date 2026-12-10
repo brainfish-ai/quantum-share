@@ -15,14 +15,6 @@ function signSlackRequest(timestamp: string, body: string): string {
   return `v0=${signature}`;
 }
 
-/** Seed a test workspace install in Redis */
-async function seedWorkspace() {
-  // Use a test-only endpoint or Redis direct access to seed the install
-  // For now, we'll use OAuth simulation via mock Slack
-  const response = await fetch(`${API_BASE}/slack/oauth/callback?code=test_code&state=test_state`);
-  // Mock Slack will return a valid OAuth response
-}
-
 test.describe('Slack request flow end-to-end', () => {
   test.beforeEach(async () => {
     // Reset mock Slack state
@@ -55,7 +47,7 @@ test.describe('Slack request flow end-to-end', () => {
       trigger_id: 'trigger123',
     }).toString();
     
-    const signature = signSlackRequest(timestamp, body);
+    signSlackRequest(timestamp, body);
     
     // For this to work, we need the workspace to be installed
     // Let's skip the OAuth and directly test the DM flow by visiting the receive URL
