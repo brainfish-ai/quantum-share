@@ -170,15 +170,15 @@ browser.
 
 ## Slack
 
-Install Quantum Share in your Slack workspace to share secrets without leaving Slack. Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. Links you post through Slack pass through Slack and our server in transit.
+Install Quantum Share in your Slack workspace to share secrets without leaving Slack. Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once.
 
 ```
-/qshare              # Share a secret: opens Quantum Share
+/qshare              # Opens Quantum Share, where your browser encrypts the secret
 /qshare @user        # Ask someone to send you a secret, encrypted to a key made in your browser
 /qshare help         # How it works
 ```
 
-Links open once and are posted to Slack after you encrypt in the web app. See [docs/slack.md](docs/slack.md) for
+Quantum Share never posts a secret link to Slack: `/qshare` opens the site, you copy the link yourself, and `/qshare @user` moves a secret through Slack without the key ever passing through it. See [docs/slack.md](docs/slack.md) for
 how it works, what Slack can see, and how to self-host the app.
 
 ## MCP server

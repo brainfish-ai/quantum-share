@@ -92,22 +92,6 @@ async fn test_oauth_state_single_use() {
 }
 
 #[tokio::test]
-async fn test_context_token_replay_rejected() {
-    let Some(redis) = setup_redis().await else {
-        eprintln!("Skipping test: REDIS_URL not set");
-        return;
-    };
-    let nonce = unique_id("nonce");
-    let backend = create_redis_backend(redis, 0, 0);
-
-    // First use succeeds
-    assert!(backend.mark_context_token_used(&nonce).await.unwrap());
-
-    // Replay is rejected
-    assert!(!backend.mark_context_token_used(&nonce).await.unwrap());
-}
-
-#[tokio::test]
 async fn test_workspace_install_encrypted_roundtrip() {
     let Some(redis) = setup_redis().await else {
         eprintln!("Skipping test: REDIS_URL not set");

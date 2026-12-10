@@ -1,11 +1,10 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { ChevronDown, Clock, Flame, KeyRound, Mail, Repeat } from 'lucide-react';
 import { api, ApiError, type Expiration } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { formatTime, isEmail, secretLink } from '../lib/format';
-import { parseAndClearSlackContext, verifySlackContext, postToSlack, slackPostMessage, type SlackContext } from '../lib/slack';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
@@ -84,12 +83,6 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
   const [busy, setBusy] = useState<null | 'encrypting' | 'uploading'>(null);
   const config = useServerConfig();
   const human = useHumanCheck(config?.turnstile_site_key);
-  
-  // Check for Slack context at compose time (before encrypt/create)
-  const [slackPostIntended] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.has('slack_context');
-  });
 
   async function submit(e?: FormEvent) {
     e?.preventDefault();
@@ -120,7 +113,6 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
             expiration,
             one_time: oneTime,
             is_file: isFile,
-            ...(slackPostIntended ? { slack_post_intended: true } : {}),
           },
           await human.headers(),
         )
@@ -219,10 +211,6 @@ function CreateForm({ mode, onCreated }: { mode: Mode; onCreated: (c: Created) =
 function Result({ created, onReset }: { created: Created; onReset: () => void }) {
   const [separate, setSeparate] = useState(false);
   const [emailed, setEmailed] = useState(0);
-  const [slackContext, setSlackContext] = useState<{ token: string; context: SlackContext } | null>(null);
-  const [slackPosting, setSlackPosting] = useState(false);
-  const [slackPosted, setSlackPosted] = useState(false);
-  const [slackError, setSlackError] = useState<string>();
 
   const full = secretLink(created.id, created.key);
   const facts = [
@@ -232,32 +220,6 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
       : { icon: <Repeat aria-hidden className="size-4" />, text: 'Can be opened until then' },
     ...(created.hasPassphrase ? [{ icon: <KeyRound aria-hidden className="size-4" />, text: 'Passphrase required' }] : []),
   ];
-
-  // Check for Slack context on mount
-  useEffect(() => {
-    const token = parseAndClearSlackContext();
-    if (token) {
-      verifySlackContext(token).then((context) => {
-        if (context) {
-          setSlackContext({ token, context });
-        }
-      });
-    }
-  }, []);
-
-  async function handlePostToSlack() {
-    if (!slackContext) return;
-    setSlackPosting(true);
-    setSlackError(undefined);
-    try {
-      await postToSlack(slackContext.token, full);
-      setSlackPosted(true);
-    } catch (err) {
-      setSlackError(err instanceof Error ? err.message : slackPostMessage('unknown'));
-    } finally {
-      setSlackPosting(false);
-    }
-  }
 
   return (
     <Card>
@@ -270,159 +232,41 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
       </PageHead>
       <div className="mt-6 space-y-6">
         <Facts items={facts} />
-        
-        {/* Hide duplicate URL fields when in Slack context - the Slack panel below shows the link */}
-        {!slackContext && (
-          <>
-            <CopyField label="Link" value={full} primary testId="secret-link" />
 
-            {created.hasPassphrase && (
-              <Alert tone="info" title="Send the passphrase separately">
-                Use a different channel from the link. We can't recover a lost passphrase.
-              </Alert>
-            )}
+        <CopyField label="Link" value={full} primary testId="secret-link" />
 
-            <div className="space-y-2">
-              <div>
-                <button
-                  type="button"
-                  className="btn-ghost -ml-3"
-                  aria-expanded={separate}
-                  aria-controls="separate-key"
-                  onClick={() => setSeparate((v) => !v)}
-                >
-                  Send link and key separately
-                  <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
-                </button>
-                {separate && (
-                  <div id="separate-key" className="mt-3 space-y-4 rounded-md border border-line p-4">
-                    <p className="text-sm text-ink-subtle">
-                      Send these over two different channels, such as email and chat. Someone needs both to open the
-                      secret.
-                    </p>
-                    <CopyField label="Link without key" value={secretLink(created.id)} testId="short-link" />
-                    <CopyField label="Decryption key" value={created.key} testId="decryption-key" />
-                  </div>
-                )}
-              </div>
-
-                  <EmailLink created={created} onSent={() => setEmailed((n) => n + 1)} />
-            </div>
-          </>
+        {created.hasPassphrase && (
+          <Alert tone="info" title="Send the passphrase separately">
+            Use a different channel from the link. We can't recover a lost passphrase.
+          </Alert>
         )}
 
-        {/* Slack post-to-Slack panel */}
-        {slackContext && !slackPosted && (
-            <div className="rounded-md border border-line p-4">
-              {/* Slack context banner */}
-              <div className="mb-4 flex items-center gap-2 text-sm text-ink-subtle">
-                <svg className="size-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                  <path d="M6 15a2 2 0 0 1-2 2 2 2 0 0 1-2-2 2 2 0 0 1 2-2h2v2zm1 0a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-5z"/>
-                  <path d="M9 6a2 2 0 0 1-2-2 2 2 0 0 1 2-2 2 2 0 0 1 2 2v2H9zm0 1a2 2 0 0 1 2 2 2 2 0 0 1-2 2H4a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5z"/>
-                  <path d="M18 9a2 2 0 0 1 2-2 2 2 0 0 1 2 2 2 2 0 0 1-2 2h-2V9zm-1 0a2 2 0 0 1-2 2 2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 2 2 0 0 1 2 2v5z"/>
-                  <path d="M15 18a2 2 0 0 1 2 2 2 2 0 0 1-2 2 2 2 0 0 1-2-2v-2h2zm0-1a2 2 0 0 1-2-2 2 2 0 0 1 2-2h5a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-5z"/>
-                </svg>
-                <span>
-                  From Slack · for sharing in{' '}
-                  {slackContext.context.target
-                    ? slackContext.context.target.startsWith('C')
-                      ? 'a channel'
-                      : 'a DM'
-                    : 'Slack'}
-                </span>
+        <div className="space-y-2">
+          <div>
+            <button
+              type="button"
+              className="btn-ghost -ml-3"
+              aria-expanded={separate}
+              aria-controls="separate-key"
+              onClick={() => setSeparate((v) => !v)}
+            >
+              Send link and key separately
+              <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
+            </button>
+            {separate && (
+              <div id="separate-key" className="mt-3 space-y-4 rounded-md border border-line p-4">
+                <p className="text-sm text-ink-subtle">
+                  Send these over two different channels, such as email and chat. Someone needs both to open the
+                  secret.
+                </p>
+                <CopyField label="Link without key" value={secretLink(created.id)} testId="short-link" />
+                <CopyField label="Decryption key" value={created.key} testId="decryption-key" />
               </div>
+            )}
+          </div>
 
-              {/* When targeting a user DM: prioritize request flow */}
-              {slackContext.context.target && !slackContext.context.target.startsWith('C') ? (
-                <>
-                  <Alert tone="info" title="Send to a Slack user securely">
-                    Use <code className="rounded bg-surface px-1.5 py-0.5 text-xs font-mono">/qshare @user</code> in Slack
-                    to send it through the request flow instead. The recipient's browser makes the encryption key, so the key
-                    that opens the secret never passes through Slack or our server.
-                  </Alert>
-
-                  <div className="mt-4">
-                    <button
-                      type="button"
-                      className="btn-ghost -ml-3"
-                      aria-expanded={separate}
-                      aria-controls="share-link-anyway"
-                      onClick={() => setSeparate((v) => !v)}
-                    >
-                      Or share a link instead
-                      <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
-                    </button>
-                    {separate && (
-                      <div id="share-link-anyway" className="mt-3 space-y-4 rounded-md border border-line p-4">
-                        <button
-                          type="button"
-                          className="btn-secondary w-full"
-                          onClick={handlePostToSlack}
-                          disabled={slackPosting}
-                        >
-                          {slackPosting ? <Spinner label="Posting" /> : 'Send DM'}
-                        </button>
-
-                        <CopyField label="Or copy link" value={full} />
-
-                        <Alert tone="warning" title="The key goes through Slack and our server">
-                          The link, including its key, passes through Slack and our server on its way to the DM. We never
-                          store or log it, but the request flow is more secure for user-to-user sharing.
-                        </Alert>
-
-                        {slackError && (
-                          <Alert tone="danger" title="Couldn't post to Slack">
-                            {slackError}
-                          </Alert>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* Primary action: Post to Slack (for channels) */}
-                  <button
-                    type="button"
-                    className="btn-primary w-full mb-3"
-                    onClick={handlePostToSlack}
-                    disabled={slackPosting}
-                  >
-                    {slackPosting ? (
-                      <Spinner label="Posting" />
-                    ) : slackContext.context.target ? (
-                      'Post to channel'
-                    ) : (
-                      'Post to Slack'
-                    )}
-                  </button>
-
-                  {/* Secondary action: Copy link instead */}
-                  <CopyField label="Or copy link instead" value={full} />
-
-                  {/* Info about key transit */}
-                  <Alert tone="info" title="What happens when you post">
-                    The link, including its key, goes through Slack and our server on its way to the channel. We never
-                    store or log it. Choose "Copy link instead" if you'd rather nothing but your own browser touch the key.
-                  </Alert>
-
-                  {slackError && (
-                    <div className="mt-3">
-                      <Alert tone="danger" title="Couldn't post to Slack">
-                        {slackError}
-                      </Alert>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-        {slackPosted && (
-            <Alert tone="success" title="Posted to Slack">
-              The link has been sent.
-            </Alert>
-          )}
+          <EmailLink created={created} onSent={() => setEmailed((n) => n + 1)} />
+        </div>
 
         <div className="border-t border-line pt-6">
           <button type="button" className="btn-secondary" onClick={onReset}>

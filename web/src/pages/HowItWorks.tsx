@@ -244,12 +244,12 @@ export default function HowItWorksPage() {
         <Section title="Slack">
           <p>
             Add Quantum Share to your Slack workspace to share secrets directly from Slack. Use <code className="font-mono">/qshare</code> to
-            encrypt a secret or <code className="font-mono">/qshare request @user</code> to ask for one with post-quantum encryption.
+            encrypt a secret or <code className="font-mono">/qshare @user</code> to ask for one with post-quantum encryption.
             Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once.
           </p>
           <p>
-            When you post a link through Slack, the complete URL (including the key fragment after #) passes through
-            Slack and our server in transit, so the posted link can be decrypted.
+            Quantum Share never posts a secret link to Slack. <code className="font-mono">/qshare</code> opens the site, where you
+            copy the link yourself, and <code className="font-mono">/qshare @user</code> never lets the key pass through Slack or our server.
           </p>
           <div className="mt-4">
             <SlackButton />

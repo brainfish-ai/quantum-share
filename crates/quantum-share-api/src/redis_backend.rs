@@ -500,26 +500,6 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
         Ok(())
     }
 
-    async fn mark_context_token_used(
-        &self,
-        nonce: &str,
-    ) -> quantum_share_server::backend::Result<bool> {
-        let key = format!("slack:nonce:{}", nonce);
-        // Atomic SET NX with 5 minute TTL - returns true only if the key didn't exist
-        let result: Option<String> = self
-            .redis
-            .set(
-                key,
-                "used",
-                Some(fred::types::Expiration::EX(300)), // 5 minutes
-                Some(fred::types::SetOptions::NX),
-                false,
-            )
-            .await
-            .map_err(storage)?;
-        Ok(result.is_some())
-    }
-
     async fn put_oauth_state(
         &self,
         state: &str,

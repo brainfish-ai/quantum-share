@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod tests {
     use crate::slack::{
-        create_context_token, decrypt_token, encode_hex, encrypt_token,
-        router_support::SlackBackend, verify_context_token, verify_slack_signature, SlackConfig,
+        decrypt_token, encode_hex, encrypt_token, router_support::SlackBackend,
+        verify_slack_signature, SlackConfig,
     };
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
@@ -197,53 +197,6 @@ mod tests {
     }
 
     #[test]
-    fn test_context_token_creation_and_verification() {
-        let config = test_config();
-        let workspace_id = "T123";
-        let user_id = "U456";
-        let target = Some("C789".to_string());
-
-        let token = create_context_token(&config, workspace_id, user_id, target.clone()).unwrap();
-        assert!(!token.is_empty());
-        assert!(token.contains('.'));
-
-        let context = verify_context_token(&config, &token).unwrap();
-        assert_eq!(context.workspace_id, workspace_id);
-        assert_eq!(context.user_id, user_id);
-        assert_eq!(context.target, target);
-    }
-
-    #[test]
-    fn test_context_token_signature_tampered() {
-        let config = test_config();
-        let token = create_context_token(&config, "T123", "U456", None).unwrap();
-
-        // Tamper with the token by changing any character
-        let mut tampered = token.clone();
-        if let Some(ch) = tampered.chars().nth(5) {
-            let new_ch = if ch == 'a' { 'b' } else { 'a' };
-            tampered = tampered
-                .chars()
-                .enumerate()
-                .map(|(i, c)| if i == 5 { new_ch } else { c })
-                .collect();
-        }
-
-        // If tampering didn't change anything, the test is inconclusive
-        if tampered != token {
-            let result = verify_context_token(&config, &tampered);
-            assert!(result.is_err());
-        }
-    }
-
-    #[test]
-    fn test_context_token_wrong_format() {
-        let config = test_config();
-        let result = verify_context_token(&config, "not.a.valid.token");
-        assert!(result.is_err());
-    }
-
-    #[test]
     fn test_signature_constant_time_comparison() {
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -285,17 +238,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_post_to_slack_request_deserialization() {
-        use crate::slack_routes::PostToSlackRequest;
-
-        let json = r#"{"token":"abc123","link":"https://share.example.com/s/xyz#key"}"#;
-        let req: PostToSlackRequest = serde_json::from_str(json).unwrap();
-
-        assert_eq!(req.token, "abc123");
-        assert_eq!(req.link, "https://share.example.com/s/xyz#key");
-    }
-
     #[tokio::test]
     async fn test_oauth_state_generation_and_storage() {
         use crate::slack::generate_oauth_state;
@@ -332,10 +274,6 @@ mod tests {
 
             async fn delete_workspace_install(&self, _team_id: &str) -> crate::backend::Result<()> {
                 Ok(())
-            }
-
-            async fn mark_context_token_used(&self, _nonce: &str) -> crate::backend::Result<bool> {
-                Ok(true)
             }
 
             async fn put_oauth_state(
@@ -411,10 +349,6 @@ mod tests {
                 Ok(())
             }
 
-            async fn mark_context_token_used(&self, _nonce: &str) -> crate::backend::Result<bool> {
-                Ok(true)
-            }
-
             async fn put_oauth_state(
                 &self,
                 state: &str,
@@ -443,7 +377,6 @@ mod tests {
         installs: std::sync::Arc<
             tokio::sync::Mutex<std::collections::HashMap<String, crate::slack::WorkspaceInstall>>,
         >,
-        used_tokens: std::sync::Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>,
         secrets: std::sync::Arc<
             tokio::sync::Mutex<
                 std::collections::HashMap<String, quantum_share_core::types::SecretMetadata>,
@@ -457,31 +390,10 @@ mod tests {
                 installs: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),
                 )),
-                used_tokens: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    std::collections::HashSet::new(),
-                )),
                 secrets: std::sync::Arc::new(tokio::sync::Mutex::new(
                     std::collections::HashMap::new(),
                 )),
             }
-        }
-
-        async fn create_secret_without_human_check(&self, id: &str) {
-            use quantum_share_core::types::{EncryptionMode, SecretMetadata};
-            let meta = SecretMetadata {
-                id: id.to_string(),
-                retrieval_token_hash: Some("test-hash".to_string()),
-                mode: EncryptionMode::Pqc,
-                created_at: 1700000000,
-                expires_at: 9999999999,
-                one_time: true,
-                is_file: false,
-                file_name: None,
-                file_size: None,
-                has_passphrase: false,
-                requires_human_check: false, // This is the key: no human check
-            };
-            self.secrets.lock().await.insert(id.to_string(), meta);
         }
     }
 
@@ -674,17 +586,6 @@ mod tests {
             Ok(())
         }
 
-        async fn mark_context_token_used(&self, nonce: &str) -> crate::backend::Result<bool> {
-            // Atomically check and mark as used
-            let mut used = self.used_tokens.lock().await;
-            if used.contains(nonce) {
-                Ok(false) // Already used
-            } else {
-                used.insert(nonce.to_string());
-                Ok(true) // Successfully marked as used
-            }
-        }
-
         async fn put_oauth_state(
             &self,
             _state: &str,
@@ -696,221 +597,6 @@ mod tests {
         async fn verify_oauth_state(&self, _state: &str) -> crate::backend::Result<bool> {
             Ok(true)
         }
-    }
-
-    #[tokio::test]
-    async fn test_verify_then_post_succeeds() {
-        use crate::slack::{create_context_token, encrypt_token, WorkspaceInstall};
-        use crate::slack_routes::{
-            post_to_slack_shared, verify_token, PostToSlackRequest, SlackState, VerifyTokenRequest,
-        };
-        use axum::{extract::State, Json};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        // Setup: install workspace with encrypted bot token
-        let team_id = "T123456";
-        let bot_token = "xoxb-test-token";
-        let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
-        let install = WorkspaceInstall {
-            team_id: team_id.to_string(),
-            team_name: "Test Team".to_string(),
-            bot_user_id: "U123BOT".to_string(),
-            encrypted_bot_token: encrypted,
-            installed_at: 1700000000, // Fixed timestamp for testing
-        };
-        backend.put_workspace_install(&install).await.unwrap();
-
-        let state = SlackState {
-            backend: backend.clone(),
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        // Create a valid context token
-        let token =
-            create_context_token(&config, team_id, "U123", Some("C456".to_string())).unwrap();
-
-        // Step 1: Verify the token (should NOT consume it)
-        let verify_req = VerifyTokenRequest {
-            token: token.clone(),
-        };
-        let verify_response = verify_token(State(state.clone()), Json(verify_req))
-            .await
-            .unwrap();
-        assert!(verify_response.valid);
-        assert_eq!(verify_response.workspace_id.as_deref(), Some(team_id));
-
-        // Step 2: Post with the same token (should succeed and consume it)
-        let post_req = PostToSlackRequest {
-            token: token.clone(),
-            link: "https://test.example.com/s/abc123#key".to_string(),
-        };
-        let post_result = post_to_slack_shared(state.clone(), post_req).await;
-        assert!(post_result.is_ok(), "First post should succeed");
-
-        // Step 3: Try to post again with the same token (should fail - token already used)
-        let post_req2 = PostToSlackRequest {
-            token,
-            link: "https://test.example.com/s/xyz789#key2".to_string(),
-        };
-        let post_result2 = post_to_slack_shared(state, post_req2).await;
-        assert!(
-            post_result2.is_err(),
-            "Second post should fail - token already used"
-        );
-        if let Err(e) = post_result2 {
-            assert!(
-                matches!(e, crate::error::ApiError::Forbidden(code, _) if code == "token_used")
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn test_post_twice_fails() {
-        use crate::slack::{create_context_token, encrypt_token, WorkspaceInstall};
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest, SlackState};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        // Setup workspace
-        let team_id = "T123456";
-        let bot_token = "xoxb-test-token";
-        let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
-        let install = WorkspaceInstall {
-            team_id: team_id.to_string(),
-            team_name: "Test Team".to_string(),
-            bot_user_id: "U123BOT".to_string(),
-            encrypted_bot_token: encrypted,
-            installed_at: 1700000000, // Fixed timestamp for testing
-        };
-        backend.put_workspace_install(&install).await.unwrap();
-
-        let state = SlackState {
-            backend: backend.clone(),
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        let token =
-            create_context_token(&config, team_id, "U123", Some("C456".to_string())).unwrap();
-
-        // First post should succeed
-        let post_req = PostToSlackRequest {
-            token: token.clone(),
-            link: "https://test.example.com/s/abc#key".to_string(),
-        };
-        let result1 = post_to_slack_shared(state.clone(), post_req).await;
-        assert!(result1.is_ok(), "First post should succeed");
-
-        // Second post with same token should fail
-        let post_req2 = PostToSlackRequest {
-            token,
-            link: "https://test.example.com/s/xyz#key".to_string(),
-        };
-        let result2 = post_to_slack_shared(state, post_req2).await;
-        assert!(result2.is_err(), "Second post should fail");
-    }
-
-    #[tokio::test]
-    async fn test_expired_token_fails() {
-        use crate::slack_routes::{verify_token, SlackState, VerifyTokenRequest};
-        use axum::{extract::State, Json};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        let state = SlackState {
-            backend,
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        // Create an expired token (from 10 minutes ago)
-        use hmac::{Hmac, Mac};
-        use sha2::Sha256;
-        type HmacSha256 = Hmac<Sha256>;
-
-        let team_id = "T123456";
-        let user_id = "U123";
-        let target = Some("C456");
-        let nonce = "expired-nonce";
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let expired_time = now - 600; // 10 minutes ago
-
-        let payload = format!(
-            "{}:{}:{}:{}:{}",
-            team_id,
-            user_id,
-            target.as_ref().unwrap(),
-            nonce,
-            expired_time
-        );
-        let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes()).unwrap();
-        mac.update(payload.as_bytes());
-        let sig = encode_hex(&mac.finalize().into_bytes());
-        let expired_token = format!("{}.{}", payload, sig);
-
-        // Verify should fail
-        let verify_req = VerifyTokenRequest {
-            token: expired_token,
-        };
-        let verify_response = verify_token(State(state), Json(verify_req)).await.unwrap();
-        assert!(!verify_response.valid, "Expired token should be invalid");
-    }
-
-    #[tokio::test]
-    async fn test_tampered_token_fails() {
-        use crate::slack::create_context_token;
-        use crate::slack_routes::{verify_token, SlackState, VerifyTokenRequest};
-        use axum::{extract::State, Json};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        let state = SlackState {
-            backend,
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        let token =
-            create_context_token(&config, "T123", "U123", Some("C456".to_string())).unwrap();
-
-        // Tamper with the token
-        let mut tampered = token.clone();
-        tampered.push_str("tampered");
-
-        let verify_req = VerifyTokenRequest { token: tampered };
-        let verify_response = verify_token(State(state), Json(verify_req)).await.unwrap();
-        assert!(!verify_response.valid, "Tampered token should be invalid");
-    }
-
-    #[test]
-    fn test_slack_post_message_disables_unfurl() {
-        // Verify that SlackPostMessageRequest includes unfurl_links: false and unfurl_media: false
-        // This prevents Slack from unfurling (previewing) the posted secret links
-        use serde_json::json;
-
-        let req = crate::slack_routes::SlackPostMessageRequest {
-            channel: "C123".to_string(),
-            text: "https://share.example.com/s/abc#key".to_string(),
-            unfurl_links: false,
-            unfurl_media: false,
-        };
-
-        let serialized = serde_json::to_value(&req).unwrap();
-        assert_eq!(serialized["unfurl_links"], json!(false));
-        assert_eq!(serialized["unfurl_media"], json!(false));
     }
 
     #[test]
@@ -933,103 +619,6 @@ mod tests {
         // 3. Running the app locally and verifying no CSP violations in browser console
 
         // This test passes if compilation succeeds, documenting the CSP compliance requirement.
-    }
-
-    #[tokio::test]
-    async fn test_wrong_team_token_fails() {
-        use crate::slack::{create_context_token, encrypt_token, WorkspaceInstall};
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest, SlackState};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        // Setup workspace for team T123
-        let team_id = "T123";
-        let bot_token = "xoxb-test-token";
-        let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
-        let install = WorkspaceInstall {
-            team_id: team_id.to_string(),
-            team_name: "Test Team".to_string(),
-            bot_user_id: "U123BOT".to_string(),
-            encrypted_bot_token: encrypted,
-            installed_at: 1700000000, // Fixed timestamp for testing
-        };
-        backend.put_workspace_install(&install).await.unwrap();
-
-        let state = SlackState {
-            backend,
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        // Create token for different team T999
-        let token =
-            create_context_token(&config, "T999", "U123", Some("C456".to_string())).unwrap();
-
-        let post_req = PostToSlackRequest {
-            token,
-            link: "https://test.example.com/s/abc#key".to_string(),
-        };
-        let result = post_to_slack_shared(state, post_req).await;
-        assert!(
-            matches!(result, Err(crate::error::ApiError::Conflict(code, _)) if code == "workspace_not_installed"),
-            "a team with no stored install says so, got {result:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_post_refuses_secret_without_requires_human_check() {
-        use crate::slack::{create_context_token, encrypt_token, WorkspaceInstall};
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest, SlackState};
-        use std::sync::Arc;
-
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-
-        // Setup workspace
-        let team_id = "T123";
-        let bot_token = "xoxb-test-token";
-        let encrypted = encrypt_token(bot_token, team_id, &config.token_encryption_key).unwrap();
-        let install = WorkspaceInstall {
-            team_id: team_id.to_string(),
-            team_name: "Test Team".to_string(),
-            bot_user_id: "U123BOT".to_string(),
-            encrypted_bot_token: encrypted,
-            installed_at: 1700000000,
-        };
-        backend.put_workspace_install(&install).await.unwrap();
-
-        // Create a secret WITHOUT requires_human_check (slack_post_intended not set)
-        let secret_id = "test-secret-no-human-check";
-        backend.create_secret_without_human_check(secret_id).await;
-
-        let state = SlackState {
-            backend,
-            config: Arc::new(config.clone()),
-            public_url: "https://test.example.com".to_string(),
-        };
-
-        // Create valid context token and try to post
-        let token =
-            create_context_token(&config, team_id, "U123", Some("C456".to_string())).unwrap();
-
-        let post_req = PostToSlackRequest {
-            token,
-            link: format!("https://test.example.com/s/{}#key", secret_id),
-        };
-
-        let result = post_to_slack_shared(state, post_req).await;
-        assert!(
-            result.is_err(),
-            "Posting secret without requires_human_check should fail"
-        );
-        let err = result.unwrap_err();
-        assert!(
-            matches!(err, crate::error::ApiError::Forbidden(code, _) if code == "requires_human_check_missing"),
-            "Expected Forbidden error with requires_human_check_missing, got {:?}",
-            err
-        );
     }
 
     // ---- The bare /qshare reply, response_url posting and specific post errors ----
@@ -1104,8 +693,7 @@ mod tests {
 
     #[test]
     fn bare_reply_is_one_line_and_one_button() {
-        let res =
-            crate::slack::CommandResponse::share("https://share.example.com/?slack_context=t");
+        let res = crate::slack::CommandResponse::share("https://share.example.com");
         assert_eq!(res.text(), "Share a secret securely");
         let blocks = res.blocks().unwrap();
         assert_eq!(blocks.len(), 3);
@@ -1117,10 +705,7 @@ mod tests {
         assert_eq!(buttons.len(), 1, "exactly one button");
         assert_eq!(buttons[0]["text"]["text"], "Open Quantum Share");
         assert_eq!(buttons[0]["style"], "primary");
-        assert_eq!(
-            buttons[0]["url"],
-            "https://share.example.com/?slack_context=t"
-        );
+        assert_eq!(buttons[0]["url"], "https://share.example.com");
         assert_eq!(blocks[2]["type"], "context");
         let text = all_text(&serde_json::json!(blocks));
         for gone in [
@@ -1139,26 +724,68 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bare_command_opens_the_share_page_for_this_conversation() {
+    async fn bare_command_just_opens_quantum_share() {
         let config = test_config();
         let backend = TestBackendWithTokens::new();
         installed(&backend, &config, "T1").await;
         let res = run_command(state(backend, &config), "T1", "D0DM", "").await;
         assert_eq!(res["response_type"], "ephemeral");
         assert_eq!(res["text"], "Share a secret securely");
-        let url = res["blocks"][1]["elements"][0]["url"].as_str().unwrap();
-        let token = url
-            .strip_prefix("https://share.example.com/?slack_context=")
-            .expect("the share page, same as the old share-a-link button");
-        let ctx = verify_context_token(&config, token).unwrap();
-        assert_eq!(ctx.target.as_deref(), Some("D0DM"));
-        assert_eq!(ctx.workspace_id, "T1");
-        // The response_url rides along encrypted, so the link can go back into the DM.
-        assert!(!url.contains("hooks.slack.com") && !token.contains("hooks"));
+        // The button carries nothing from the conversation: no token, no query, no response_url.
         assert_eq!(
-            crate::slack::context_reply_url(&config, &ctx).as_deref(),
-            Some("https://hooks.slack.com/commands/T1/123/abc")
+            res["blocks"][1]["elements"][0]["url"],
+            "https://share.example.com"
         );
+        let all = all_text(&res);
+        for gone in ["slack_context", "hooks.slack.com", "t1", "d0dm", "?"] {
+            assert!(!all.contains(gone), "{gone:?} in {all}");
+        }
+        assert_eq!(
+            res["blocks"][2]["elements"][0]["text"],
+            "Tip: `/qshare @user` to request a secret from someone."
+        );
+    }
+
+    #[tokio::test]
+    async fn channels_and_other_text_get_the_same_simple_reply() {
+        let config = test_config();
+        let backend = TestBackendWithTokens::new();
+        installed(&backend, &config, "T1").await;
+        let bare = run_command(state(backend.clone(), &config), "T1", "C1", "").await;
+        for text in ["<#C2|general>", "request", "<#C2|general> hello"] {
+            let res = run_command(state(backend.clone(), &config), "T1", "C1", text).await;
+            if text == "request" {
+                // The old `/qshare request` syntax still points at `/qshare @user`.
+                assert!(res["text"].as_str().unwrap().contains("/qshare @user"));
+                continue;
+            }
+            assert_eq!(res, bare, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn no_endpoint_posts_links_to_slack() {
+        use tower::ServiceExt;
+        let config = test_config();
+        let app = crate::slack_routes::slack_router(state(TestBackendWithTokens::new(), &config));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            for path in ["/slack/post", "/slack/verify"] {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        axum::http::Request::post(path)
+                            .header("content-type", "application/json")
+                            .body(axum::body::Body::from(r#"{"token":"x","link":"y"}"#))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), axum::http::StatusCode::NOT_FOUND, "{path}");
+            }
+        });
     }
 
     #[tokio::test]
@@ -1187,7 +814,8 @@ mod tests {
         let res = run_command(state(backend, &config), "T1", "C1", "help").await;
         let text = res["text"].as_str().unwrap();
         assert!(text.contains("`/qshare @user`"));
-        assert!(text.contains("passes through Slack and our server"));
+        assert!(text.contains("never posts a secret link to Slack"));
+        assert!(!text.contains("passes through Slack and our server"));
         assert!(!text.contains("/qshare request"), "the old syntax is gone");
     }
 
@@ -1211,206 +839,10 @@ mod tests {
             res["blocks"][1]["elements"][0]["text"]["text"],
             "Open Quantum Share"
         );
-    }
-
-    #[test]
-    fn only_slack_response_urls_are_kept() {
-        use crate::slack::is_slack_response_url as ok;
-        let api = "https://slack.com/api";
-        assert!(ok("https://hooks.slack.com/commands/T1/1/x", api));
-        assert!(!ok("https://hooks.slack.com.evil.example/commands", api));
-        assert!(!ok("http://hooks.slack.com/commands/x", api));
-        assert!(!ok("https://evil.example/hooks.slack.com/", api));
-        assert!(!ok("https://slack.com.evil/x", api));
-        // The configured API host counts too, which is how tests use a mock.
-        assert!(ok(
-            "http://127.0.0.1:4011/response/x",
-            "http://127.0.0.1:4011/api"
-        ));
-        assert!(!ok(
-            "http://127.0.0.1:40111/response/x",
-            "http://127.0.0.1:4011/api"
-        ));
-
-        let config = test_config();
-        let token = crate::slack::create_context_token_with_reply(
-            &config,
-            "T1",
-            "U1",
-            Some("C1".into()),
-            Some("https://evil.example/steal"),
-        )
-        .unwrap();
-        let ctx = verify_context_token(&config, &token).unwrap();
-        assert!(ctx.reply.is_none(), "a foreign URL is never stored");
-    }
-
-    #[tokio::test]
-    async fn post_carries_the_response_url_and_names_each_failure() {
-        use crate::error::ApiError;
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest};
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-        installed(&backend, &config, "T1").await;
-        let st = state(backend.clone(), &config);
-        let link = "https://share.example.com/s/abc#key".to_string();
-        let token = crate::slack::create_context_token_with_reply(
-            &config,
-            "T1",
-            "U1",
-            Some("D1".into()),
-            Some("https://hooks.slack.com/commands/T1/1/x"),
-        )
-        .unwrap();
-        let ctx = post_to_slack_shared(
-            st.clone(),
-            PostToSlackRequest {
-                token,
-                link: link.clone(),
-            },
-        )
-        .await
-        .unwrap();
         assert_eq!(
-            ctx.response_url.as_deref(),
-            Some("https://hooks.slack.com/commands/T1/1/x")
+            res["blocks"][1]["elements"][0]["url"],
+            "https://share.example.com"
         );
-
-        // A stored install that the current key can't read (the key changed): reinstall.
-        let mut other = config.clone();
-        other.token_encryption_key = "f".repeat(64);
-        let token = create_context_token(&other, "T1", "U1", Some("C1".into())).unwrap();
-        let err = post_to_slack_shared(state(backend, &other), PostToSlackRequest { token, link })
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, ApiError::Conflict(code, _) if code == "workspace_reinstall_needed"),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn post_links_are_strict() {
-        use crate::slack_routes::{parse_post_link, PostLink};
-        let base = "https://share.example.com";
-        assert_eq!(
-            parse_post_link("https://share.example.com/s/abc_-9#key", base).unwrap(),
-            PostLink::Secret("abc_-9".into())
-        );
-        assert_eq!(
-            parse_post_link("https://share.example.com/r/req1#Zm9v", base).unwrap(),
-            PostLink::Request("req1".into())
-        );
-        // A trailing slash on the configured origin makes no difference.
-        assert!(parse_post_link(
-            "https://share.example.com/r/req1#x",
-            "https://share.example.com/"
-        )
-        .is_ok());
-        for bad in [
-            "https://evil.example.net/r/req1#x",         // other origin
-            "https://share.example.com.evil.net/r/req1", // origin prefix trick
-            "https://share.example.com@evil.net/r/req1", // userinfo trick
-            "http://share.example.com/r/req1",           // wrong scheme
-            "https://share.example.com/requests/req1",   // other path
-            "https://share.example.com/x/s/req1",        // nested path
-            "https://share.example.com/r/",              // no id
-            "https://share.example.com/r/a/b",           // extra segment
-            "https://share.example.com/r/a?x=1#k",       // query
-            "https://share.example.com/r/a b#k",         // whitespace
-            "https://share.example.com/s/..%2f#k",       // odd id
-            "javascript:alert(1)",
-            "",
-        ] {
-            assert!(
-                matches!(
-                    parse_post_link(bad, base),
-                    Err(crate::error::ApiError::BadRequest("invalid_link", _))
-                ),
-                "{bad} should be rejected"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn request_links_can_be_posted_but_only_real_ones() {
-        use crate::error::ApiError;
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest};
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-        installed(&backend, &config, "T1").await;
-        let st = state(backend, &config);
-        let post = |link: &str| {
-            let token = create_context_token(&config, "T1", "U1", Some("C1".into())).unwrap();
-            post_to_slack_shared(
-                st.clone(),
-                PostToSlackRequest {
-                    token,
-                    link: link.to_string(),
-                },
-            )
-        };
-        let ctx = post("https://share.example.com/r/req1#fingerprint")
-            .await
-            .unwrap();
-        assert_eq!(ctx.link, "https://share.example.com/r/req1#fingerprint");
-
-        let err = post("https://share.example.com/r/nope#f")
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ApiError::NotFound), "{err:?}");
-        let err = post("https://evil.example.net/r/req1#f").await.unwrap_err();
-        assert!(
-            matches!(err, ApiError::BadRequest("invalid_link", _)),
-            "{err:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_rejected_link_does_not_spend_the_token() {
-        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest};
-        let config = test_config();
-        let backend = TestBackendWithTokens::new();
-        installed(&backend, &config, "T1").await;
-        let st = state(backend, &config);
-        let token = create_context_token(&config, "T1", "U1", Some("C1".into())).unwrap();
-        let bad = post_to_slack_shared(
-            st.clone(),
-            PostToSlackRequest {
-                token: token.clone(),
-                link: "https://evil.example.net/r/req1#f".into(),
-            },
-        )
-        .await;
-        assert!(bad.is_err());
-        let ok = post_to_slack_shared(
-            st,
-            PostToSlackRequest {
-                token,
-                link: "https://share.example.com/r/req1#f".into(),
-            },
-        )
-        .await;
-        assert!(ok.is_ok(), "{ok:?}");
-    }
-
-    #[test]
-    fn slack_errors_keep_only_slack_codes() {
-        use crate::slack_routes::{response_url_result, slack_error_code};
-        assert_eq!(
-            slack_error_code(r#"{"ok":false,"error":"channel_not_found"}"#),
-            "channel_not_found"
-        );
-        assert_eq!(slack_error_code("expired_url"), "expired_url");
-        assert_eq!(
-            slack_error_code("<html>oops https://x/s/abc#key</html>"),
-            "unknown_error"
-        );
-        assert!(response_url_result(200, "ok").is_ok());
-        assert!(matches!(
-            response_url_result(404, "used_url"),
-            Err(crate::error::ApiError::Unavailable("slack_error", m)) if m == "used_url"
-        ));
     }
 
     #[tokio::test]

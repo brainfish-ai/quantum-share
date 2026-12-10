@@ -8,7 +8,6 @@ mod backend;
 mod objects;
 mod slack_backend;
 mod slack_oauth;
-mod slack_post;
 
 pub use objects::{RequestObject, SecretObject, SlackFlowsObject};
 
@@ -219,23 +218,6 @@ async fn fetch(
             return Ok(secure(res, &config, &path));
         }
 
-        if path == "/slack/post" && req.method() == "POST" {
-            let slack_config = slack_config_from_env(&env)?;
-            let public_url = config
-                .public_url
-                .clone()
-                .unwrap_or_else(|| "https://share.brainfish.ai".to_string());
-
-            let state = slack_routes::SlackState {
-                backend: backend.clone(),
-                config: Arc::new(slack_config),
-                public_url,
-            };
-
-            let res = slack_post::handle_post_to_slack(req, state).await?;
-            return Ok(secure(res, &config, &path));
-        }
-
         // Try to load Slack config for hooks in the main router
         let slack_config_opt = slack_config_from_env(&env).ok();
 
@@ -263,8 +245,6 @@ async fn fetch(
                 .route("/slack/command", post(slack_routes::slash_command))
                 .route("/slack/events", post(slack_routes::events))
                 .route("/slack/interactions", post(slack_routes::interactions))
-                .route("/slack/verify", post(slack_routes::verify_token))
-                .route("/slack/post", post(slack_routes::post_to_slack))
                 .route("/slack/request/receive", get(slack_routes::receive_request))
                 .route("/slack/request/compose", get(slack_routes::compose_request))
                 .route("/slack/request/open", get(slack_routes::open_request))

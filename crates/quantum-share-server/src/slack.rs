@@ -41,8 +41,6 @@ pub fn unix_now() -> Result<i64> {
 
 /// Reject requests older than 5 minutes to prevent replay attacks
 const MAX_TIMESTAMP_AGE_SECS: i64 = 300;
-/// Context tokens expire after 5 minutes
-const CONTEXT_TOKEN_TTL_SECS: i64 = 300;
 /// OAuth state tokens expire after 10 minutes
 pub const OAUTH_STATE_TTL_SECS: i64 = 600;
 
@@ -67,22 +65,6 @@ pub struct WorkspaceInstall {
     pub encrypted_bot_token: String,
     pub installed_at: i64,
     pub bot_user_id: String,
-}
-
-/// A signed, short-lived token for the share flow
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ContextToken {
-    pub workspace_id: String,
-    pub user_id: String,
-    pub target: Option<String>, // channel or user ID
-    pub expires_at: i64,
-    pub nonce: String,
-    /// The slash command's response_url, encrypted with the token key (associated data: the
-    /// nonce), so the link can be posted back into the conversation the command came from. That
-    /// works in DMs and private channels, where the bot isn't a member and chat.postMessage fails.
-    /// The browser carries it but can't read or use it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply: Option<String>,
 }
 
 /// Purpose-bound token for request flow steps
@@ -170,7 +152,8 @@ impl CommandResponse {
         self
     }
 
-    /// The reply to a bare `/qshare`: one line and one button that opens the share page. The page
+    /// The reply to a bare `/qshare`: one line and one button that opens Quantum Share (no token, nothing
+    /// from the conversation). The page
     /// explains what happens to the link, so the message doesn't repeat it.
     pub fn share(share_url: &str) -> Self {
         let text = "Share a secret securely";
@@ -370,124 +353,9 @@ pub fn decrypt_token(encrypted_hex: &str, team_id: &str, key_hex: &str) -> Resul
     })
 }
 
-/// Creates a signed context token
-pub fn create_context_token(
-    config: &SlackConfig,
-    workspace_id: &str,
-    user_id: &str,
-    target: Option<String>,
-) -> Result<String> {
-    create_context_token_with_reply(config, workspace_id, user_id, target, None)
-}
-
-/// A context token that also carries the slash command's response_url, encrypted (see
-/// [`ContextToken::reply`]). A response_url that isn't Slack's is left out.
-pub fn create_context_token_with_reply(
-    config: &SlackConfig,
-    workspace_id: &str,
-    user_id: &str,
-    target: Option<String>,
-    response_url: Option<&str>,
-) -> Result<String> {
-    let now = unix_now()?;
-
-    let nonce = quantum_share_core::utils::generate_id()?;
-    let reply = match response_url.filter(|u| is_slack_response_url(u, &config.api_base_url)) {
-        Some(url) => Some(encrypt_token(url, &nonce, &config.token_encryption_key)?),
-        None => None,
-    };
-    let token = ContextToken {
-        workspace_id: workspace_id.to_string(),
-        user_id: user_id.to_string(),
-        target,
-        expires_at: now + CONTEXT_TOKEN_TTL_SECS,
-        nonce,
-        reply,
-    };
-
-    let json = serde_json::to_string(&token)?;
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
-        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
-    mac.update(json.as_bytes());
-    let signature = encode_hex(&mac.finalize().into_bytes());
-
-    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
-    Ok(format!("{}.{}", encoded, signature))
-}
-
-/// Whether `url` is somewhere Slack sends slash command replies: https://hooks.slack.com/, or the
-/// configured API host (a mock in tests). Anything else is never posted to.
-pub fn is_slack_response_url(url: &str, api_base_url: &str) -> bool {
-    fn origin(u: &str) -> Option<&str> {
-        let rest = u
-            .strip_prefix("https://")
-            .or_else(|| u.strip_prefix("http://"))?;
-        let end = rest.find('/').unwrap_or(rest.len());
-        Some(&u[..u.len() - rest.len() + end])
-    }
-    if url.starts_with("https://hooks.slack.com/") {
-        return true;
-    }
-    match (origin(url), origin(api_base_url)) {
-        (Some(a), Some(b)) => a == b && url.len() > a.len() && url.as_bytes()[a.len()] == b'/',
-        _ => false,
-    }
-}
-
-/// The response_url a context token carries, if any and if it still decrypts.
-pub fn context_reply_url(config: &SlackConfig, context: &ContextToken) -> Option<String> {
-    let enc = context.reply.as_deref()?;
-    decrypt_token(enc, &context.nonce, &config.token_encryption_key)
-        .ok()
-        .filter(|u| is_slack_response_url(u, &config.api_base_url))
-}
-
 /// Generates a random OAuth state parameter
 pub fn generate_oauth_state() -> Result<String> {
     Ok(quantum_share_core::utils::generate_id()?)
-}
-
-/// Verifies and decodes a context token
-pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<ContextToken> {
-    let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 2 {
-        return Err(ApiError::BadRequest(
-            "invalid_token",
-            "context token format is invalid".into(),
-        ));
-    }
-
-    let json_bytes = quantum_share_core::utils::base64_to_bytes(parts[0])
-        .map_err(|_| ApiError::BadRequest("invalid_token", "token decode failed".into()))?;
-    let json = String::from_utf8(json_bytes)
-        .map_err(|_| ApiError::BadRequest("invalid_token", "token is not valid utf8".into()))?;
-
-    // Verify signature
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
-        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
-    mac.update(json.as_bytes());
-    let expected_sig = encode_hex(&mac.finalize().into_bytes());
-
-    if parts[1] != expected_sig {
-        return Err(ApiError::Forbidden(
-            "invalid_token",
-            "token signature verification failed".into(),
-        ));
-    }
-
-    let context: ContextToken = serde_json::from_str(&json)?;
-
-    // Check expiry
-    let now = unix_now()?;
-
-    if now > context.expires_at {
-        return Err(ApiError::Forbidden(
-            "token_expired",
-            "context token has expired".into(),
-        ));
-    }
-
-    Ok(context)
 }
 
 /// Signs a request flow token with an expiry appropriate for the purpose
@@ -567,12 +435,12 @@ pub fn verify_request_flow_token(config: &SlackConfig, token: &str) -> Result<Re
 /// Generates help text for the /qshare command
 pub fn help_text() -> &'static str {
     "*Quantum Share for Slack*\n\n\
-     • `/qshare` — Share a secret. Opens Quantum Share, where your browser encrypts it, then post the one-time link here.\n\
+     • `/qshare` — Share a secret. Opens Quantum Share, where your browser encrypts it and gives you a one-time link to send yourself.\n\
      • `/qshare @user` — Ask someone to send you a secret. Their browser encrypts it to a key made in yours, so the key never passes through Slack or our server.\n\
      • `/qshare help` — Show this help.\n\n\
      *Good to know*\n\
+     • Quantum Share never posts a secret link to Slack. The key stays in your browser.\n\
      • Quantum Share stores only ciphertext, and each link opens once.\n\
-     • When you post a link to Slack, the full link, key included, passes through Slack and our server on the way. We never store or log it. To avoid that, copy the link yourself or use `/qshare @user`.\n\
      • Don't paste secrets into the command itself: Slack would see them.\n\n\
      More at https://share.brainfish.ai/security"
 }
@@ -616,10 +484,6 @@ pub mod router_support {
             &self,
             team_id: &str,
         ) -> impl Future<Output = Result<()>> + Send;
-
-        /// Mark a context token as used (single-use check)
-        fn mark_context_token_used(&self, nonce: &str)
-            -> impl Future<Output = Result<bool>> + Send;
 
         /// Store OAuth state parameter with TTL (for CSRF protection)
         fn put_oauth_state(

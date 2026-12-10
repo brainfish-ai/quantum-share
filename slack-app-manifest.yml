@@ -7,7 +7,7 @@
 # 1. Copy the Client ID, Client Secret, and Signing Secret to your Worker secrets
 # 2. Set the OAuth Redirect URL to: https://share.brainfish.ai/slack/oauth/callback
 #    Install it with https://share.brainfish.ai/slack/install, not "Install to Workspace" on the app's
-#    settings page: only our OAuth stores the bot token that posting links needs.
+#    settings page: only our OAuth stores the bot token that the request-flow DMs need.
 # 3. For self-hosting, replace share.brainfish.ai with your domain throughout
 
 display_information:
@@ -32,7 +32,7 @@ display_information:
     Security:
     
     Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. 
-    Links you post through Slack pass through Slack and our server in transit. 
+    Quantum Share never posts a secret link to Slack. 
     Secrets expire in 1 hour to 1 week.
     
     
