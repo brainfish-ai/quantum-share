@@ -4,7 +4,7 @@ Quantum Share can be installed as a Slack app to share secrets directly from Sla
 
 **Supported Deployments:**
 - Cloudflare Worker (`quantum-share-worker`) - full support
-- Self-hosted API (`quantum-share-api`) - **NOT YET SUPPORTED** (Redis backend incomplete)
+- Self-hosted API (`quantum-share-api`) - full support (requires Redis)
 
 ## Security Note: Link Sharing Transit
 
@@ -122,24 +122,29 @@ Go to https://share.brainfish.ai/slack and click "Add to Slack". The app request
 
 ### For self-hosters
 
-1. **Create the Slack app**: Go to https://api.slack.com/apps → **Create New App** → **From an app manifest** → Paste [`slack-app-manifest.yml`](../slack-app-manifest.yml) (replace `share.brainfish.ai` with your domain in OAuth redirect URL and event subscriptions).
+1. **Prerequisites**: The self-hosted API requires Redis for Slack integration. Set `REDIS_URL` (defaults to `redis://127.0.0.1:6379`).
 
-2. **Copy credentials**: From your Slack app's **Basic Information** > **App Credentials**, copy **Client ID**, **Client Secret**, and **Signing Secret**. Generate a 32-byte encryption key: `openssl rand -hex 32`.
+2. **Create the Slack app**: Go to https://api.slack.com/apps → **Create New App** → **From an app manifest** → Paste [`slack-app-manifest.yml`](../slack-app-manifest.yml) (replace `share.brainfish.ai` with your domain in OAuth redirect URL and event subscriptions).
 
-3. **Set environment variables** (for self-hosted API):
+3. **Copy credentials**: From your Slack app's **Basic Information** > **App Credentials**, copy **Client ID**, **Client Secret**, and **Signing Secret**. Generate a 32-byte encryption key: `openssl rand -hex 32`.
+
+4. **Set environment variables**:
    ```bash
+   export REDIS_URL="redis://127.0.0.1:6379"  # or your Redis connection string
    export SLACK_CLIENT_ID="..."
    export SLACK_CLIENT_SECRET="..."
    export SLACK_SIGNING_SECRET="..."
-   export SLACK_TOKEN_ENCRYPTION_KEY="..."  # hex-encoded 32-byte key
+   export SLACK_TOKEN_ENCRYPTION_KEY="..."  # hex-encoded 32-byte key from step 3
    ```
 
-4. **Configure cron**: The self-hosted API spawns a background task to process nudges every 5 minutes. No additional cron setup needed. For Worker deployment, add cron trigger to `wrangler.jsonc`:
+   The `/slack` routes are mounted automatically when all four `SLACK_*` environment variables are set. If any are missing, Slack integration is disabled and the server logs a warning.
+
+5. **Configure cron**: The self-hosted API spawns a background task to process nudges every 5 minutes. No additional cron setup needed. For Worker deployment, add cron trigger to `wrangler.jsonc`:
    ```jsonc
    { "triggers": { "crons": ["*/5 * * * *"] } }
    ```
 
-5. **Deploy**: The Slack app is now live at `https://your-domain.com/slack`. Test it in your workspace.
+6. **Deploy**: The Slack app is now live at `https://your-domain.com/slack`. Test it in your workspace.
 
 For Worker-specific setup (KV namespaces, secrets via `wrangler secret put`, etc.), see the Worker deployment docs.
 
@@ -166,7 +171,12 @@ Context tokens last 5 minutes. If you open the web app from a `/qshare` button a
 The workspace's bot token is missing or invalid. Check:
 
 - The app is installed in the workspace (re-install if needed).
-- The bot token is stored (for Worker: check KV namespace; for self-hosted: check Redis).
+- The bot token is stored (for Worker: check KV namespace; for self-hosted: check Redis with key `slack:workspace:{team_id}`).
 - The bot token decrypts correctly (the encryption key hasn't changed since install).
+- Redis is accessible (for self-hosted: verify `REDIS_URL` and that Redis is running).
 
 If the token was revoked, Slack sends a `tokens_revoked` event and the app deletes the entry. The workspace needs to re-install the app.
+
+**Self-hosted: Slack routes not mounting**
+
+The server only mounts `/slack` routes when all four `SLACK_*` environment variables are set. Check the startup logs for "Slack integration enabled" or "Slack integration disabled (missing env vars)". Missing any of `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`, or `SLACK_TOKEN_ENCRYPTION_KEY` disables Slack integration.
