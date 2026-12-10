@@ -6,6 +6,8 @@
 # After creating the app:
 # 1. Copy the Client ID, Client Secret, and Signing Secret to your Worker secrets
 # 2. Set the OAuth Redirect URL to: https://share.brainfish.ai/slack/oauth/callback
+#    Install it with https://share.brainfish.ai/slack/install, not "Install to Workspace" on the app's
+#    settings page: only our OAuth stores the bot token that posting links needs.
 # 3. For self-hosting, replace share.brainfish.ai with your domain throughout
 
 display_information:
@@ -20,11 +22,9 @@ display_information:
     
     Commands:
     
-    • /qshare — Share a secret. Opens the web app where you encrypt.
+    • /qshare — Share a secret. Opens Quantum Share, where your browser encrypts it.
     
-    • /qshare @user or /qshare #channel — Share with a specific person or channel.
-    
-    • /qshare request @user — Request a secret with post-quantum encryption (ML-KEM-768 + X25519).
+    • /qshare @user — Ask someone to send you a secret, encrypted to a post-quantum key (ML-KEM-768 + X25519) made in your browser.
     
     • /qshare help — Show help text.
     
@@ -44,9 +44,9 @@ features:
     always_online: true
   slash_commands:
     - command: /qshare
-      url: https://share.brainfish.ai/slack/command
+      url: https://share.brainfish.ai/slack/commands
       description: Share a secret or request one securely
-      usage_hint: "[optional: @user or 'request @user']"
+      usage_hint: "[@user | help]"
       should_escape: false
 
 oauth_config:
@@ -61,13 +61,17 @@ oauth_config:
       - users:read
 
 settings:
+  # Deletes a workspace's stored bot token when it removes the app or Slack revokes the token.
   event_subscriptions:
     request_url: https://share.brainfish.ai/slack/events
     bot_events:
       - app_uninstalled
       - tokens_revoked
+  # Every button is a link, but Slack still sends each click here and shows a warning icon on the
+  # button if there is no request URL. /slack/interactions checks the signature and says OK.
   interactivity:
-    is_enabled: false
+    is_enabled: true
+    request_url: https://share.brainfish.ai/slack/interactions
   org_deploy_enabled: false
   socket_mode_enabled: false
   token_rotation_enabled: false

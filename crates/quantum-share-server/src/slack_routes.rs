@@ -6,8 +6,8 @@ use crate::{
     backend::Backend,
     error::ApiError,
     slack::{
-        create_context_token, decrypt_token, generate_oauth_state, help_text,
-        router_support::SlackBackend, verify_context_token, verify_slack_signature,
+        context_reply_url, create_context_token_with_reply, decrypt_token, generate_oauth_state,
+        help_text, router_support::SlackBackend, verify_context_token, verify_slack_signature,
         CommandResponse, SlackConfig, SlashCommand, OAUTH_STATE_TTL_SECS,
     },
 };
@@ -318,35 +318,33 @@ pub async fn slash_command<B: Backend + SlackBackend>(
 
     debug!(team_id = %command.team_id, user_id = %command.user_id, text = %command.text, "slash command");
 
-    // Check if workspace is installed
-    let _install = state
+    let text = command.text.trim();
+
+    // A workspace that added the app without our OAuth (for example from the app's settings
+    // page) has no stored bot token, so nothing could be posted. Say how to fix it.
+    if state
         .backend
         .get_workspace_install(&command.team_id)
         .await?
-        .ok_or(ApiError::NotFound)?; // Slack removed the app
-
-    let text = command.text.trim();
+        .is_none()
+    {
+        return Ok(Json(CommandResponse::ephemeral(not_installed_text(
+            &state.public_url,
+        ))));
+    }
 
     // Parse command
     if text == "help" {
         return Ok(Json(CommandResponse::ephemeral(help_text())));
     }
 
-    // No arguments: show request flow as primary path. "Share a link instead" opens the page
-    // that encrypts a secret (/), bound to the conversation the command came from, so the
-    // finished link can be posted back there (docs/slack.md, "Link Sharing").
-    if text.is_empty() && command.text.is_empty() {
+    // No arguments: one button that opens the share page (/), bound to the conversation the
+    // command came from, so the finished link can be posted back there (docs/slack.md).
+    if text.is_empty() {
         let here = (!command.channel_id.is_empty()).then(|| command.channel_id.clone());
-        let context_token =
-            create_context_token(&state.config, &command.team_id, &command.user_id, here)?;
-        let share_url = format!("{}/?slack_context={}", state.public_url, context_token);
-        let in_transit_disclosure =
-            "_Links you share through Slack pass through Slack and our server in transit. \
-            We never store or log them. For maximum privacy, use the request flow above._";
-        return Ok(Json(
-            CommandResponse::ephemeral("*How would you like to share?*")
-                .with_request_flow_primary(&share_url, in_transit_disclosure),
-        ));
+        return Ok(Json(CommandResponse::share(&share_url(
+            &state, &command, here,
+        )?)));
     }
 
     // Parse target (@user or #channel) first
@@ -362,18 +360,21 @@ pub async fn slash_command<B: Backend + SlackBackend>(
 
     // Check for secret-like text in the command line (but NOT user mentions)
     if !text.is_empty()
-        && !is_user_mention
+        && target.is_none() // a @user or #channel mention is not a secret
         && (text.len() > 20
             || text.contains("password")
             || text.contains("secret")
             || text.contains("token")
             || text.contains("key"))
     {
-        return Ok(Json(CommandResponse::ephemeral(
-            "⚠️ *Don't paste secrets into the command.*\n\n\
-             Slack would receive the plaintext. Use the button below instead — \
-             it opens the web app where you encrypt before upload.",
-        )));
+        let here = (!command.channel_id.is_empty()).then(|| command.channel_id.clone());
+        return Ok(Json(
+            CommandResponse::ephemeral(
+                "*Don't paste secrets into the command.* Slack would see them. \
+                 Open Quantum Share instead, where your browser encrypts the secret.",
+            )
+            .with_button("Open Quantum Share", &share_url(&state, &command, here)?),
+        ));
     }
 
     if is_user_mention {
@@ -478,27 +479,51 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         )));
     }
 
-    // Share flow: create signed context token
-    let context_token = create_context_token(
+    // `/qshare #channel` or anything else: the same share page, for that channel if one was named.
+    let here =
+        target.or_else(|| (!command.channel_id.is_empty()).then(|| command.channel_id.clone()));
+    Ok(Json(CommandResponse::share(&share_url(
+        &state, &command, here,
+    )?)))
+}
+
+/// The share page, with a context token for the conversation `target`. When that is where the
+/// command was run, the token also carries the command's response_url, so the link can be posted
+/// back there even where the bot isn't a member (DMs, private channels).
+fn share_url<B>(
+    state: &SlackState<B>,
+    command: &SlashCommand,
+    target: Option<String>,
+) -> Result<String> {
+    let reply = (target.as_deref() == Some(command.channel_id.as_str())
+        && !command.response_url.is_empty())
+    .then_some(command.response_url.as_str());
+    let token = create_context_token_with_reply(
         &state.config,
         &command.team_id,
         &command.user_id,
-        target.clone(),
+        target,
+        reply,
     )?;
-    let url = format!(
-        "{}/upload?slack_context={}",
-        state.public_url, context_token
-    );
+    Ok(format!("{}/?slack_context={}", state.public_url, token))
+}
 
-    let message = if target.is_some() {
-        "Click below to encrypt and share. Your browser encrypts before upload — the server never sees plaintext."
-    } else {
-        "Click below to encrypt your secret. After uploading, you can copy the link or post it here."
-    };
+/// What `/qshare` says in a workspace with no stored install.
+pub fn not_installed_text(public_url: &str) -> String {
+    format!(
+        "Quantum Share isn't connected to this workspace yet. Ask an admin to add it from {public_url}/slack/install."
+    )
+}
 
-    Ok(Json(
-        CommandResponse::ephemeral(message).with_button("Encrypt & Share", &url),
-    ))
+/// Slack sends button clicks here when interactivity is on. Every button is a link, so there is
+/// nothing to do but acknowledge it; without a request URL Slack shows a warning on the button.
+pub async fn interactions<B: Backend + SlackBackend>(
+    State(state): State<SlackState<B>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode> {
+    verify_signature(&state.config, &headers, &body)?;
+    Ok(StatusCode::OK)
 }
 
 /// Handle Slack events (app_uninstalled, tokens_revoked, etc.)
@@ -630,6 +655,49 @@ pub struct VerifiedSlackContext {
     pub channel: Option<String>,
     pub user_id: String,
     pub link: String,
+    /// Where to post instead of chat.postMessage: the command's response_url, which reaches the
+    /// conversation it came from without the bot being a member.
+    pub response_url: Option<String>,
+}
+
+/// What to send to a response_url: the link, visible to the conversation, without a preview.
+pub fn response_url_body(link: &str) -> serde_json::Value {
+    serde_json::json!({
+        "response_type": "in_channel",
+        "replace_original": false,
+        "text": link,
+        "unfurl_links": false,
+        "unfurl_media": false,
+    })
+}
+
+/// Turns a response_url reply into a result. Slack answers 200 "ok", or an error status with a
+/// short code such as `expired_url` or `used_url`.
+pub fn response_url_result(status: u16, body: &str) -> Result<()> {
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+    Err(ApiError::Unavailable("slack_error", slack_error_code(body)))
+}
+
+/// Slack's error string, kept only if it looks like one of its codes (`channel_not_found`), so
+/// nothing else ever reaches the page.
+pub fn slack_error_code(raw: &str) -> String {
+    let code = raw.trim();
+    let code = serde_json::from_str::<serde_json::Value>(code)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
+        .unwrap_or_else(|| code.to_string());
+    if !code.is_empty()
+        && code.len() <= 64
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        code
+    } else {
+        "unknown_error".to_string()
+    }
 }
 
 /// Shared logic for posting to Slack - returns verified context for caller to complete
@@ -681,25 +749,36 @@ pub async fn post_to_slack_shared<B: Backend + SlackBackend>(
         ));
     }
 
-    // Get workspace install
+    // Get workspace install. None means the app was added without our OAuth, or uninstalled.
     let install = state
         .backend
         .get_workspace_install(&context.workspace_id)
         .await?
-        .ok_or(ApiError::NotFound)?;
+        .ok_or(ApiError::Conflict(
+            "workspace_not_installed",
+            "Quantum Share isn't connected to this Slack workspace".into(),
+        ))?;
 
-    // Decrypt bot token
+    // Decrypt bot token. Failing means the token key changed since the install.
     let bot_token = decrypt_token(
         &install.encrypted_bot_token,
         &context.workspace_id,
         &state.config.token_encryption_key,
-    )?;
+    )
+    .map_err(|_| {
+        ApiError::Conflict(
+            "workspace_reinstall_needed",
+            "the stored Slack install can't be read; add the app again".into(),
+        )
+    })?;
 
+    let response_url = context_reply_url(&state.config, &context);
     Ok(VerifiedSlackContext {
         bot_token,
         channel: context.target,
         user_id: context.user_id,
         link: payload.link,
+        response_url,
     })
 }
 
@@ -713,6 +792,12 @@ pub async fn post_to_slack<B: Backend + SlackBackend>(
         let api_base_url = state.config.api_base_url.clone();
         match post_to_slack_shared(state, payload).await {
             Ok(ctx) => {
+                if let Some(url) = &ctx.response_url {
+                    return match post_response_url(url, &ctx.link).await {
+                        Ok(()) => StatusCode::OK.into_response(),
+                        Err(e) => e.into_response(),
+                    };
+                }
                 let channel = if let Some(ch) = ctx.channel {
                     ch
                 } else {
@@ -736,6 +821,19 @@ pub async fn post_to_slack<B: Backend + SlackBackend>(
         let _ = (state, payload);
         StatusCode::NOT_IMPLEMENTED.into_response()
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn post_response_url(url: &str, link: &str) -> Result<()> {
+    let response = reqwest::Client::new()
+        .post(url)
+        .json(&response_url_body(link))
+        .send()
+        .await
+        .map_err(|_| ApiError::Unavailable("slack_error", "unreachable".into()))?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    response_url_result(status, &body)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1138,7 +1236,10 @@ pub fn slack_router<B: Backend + SlackBackend>(state: SlackState<B>) -> Router {
         .route("/slack", get(install_page))
         .route("/slack/install", get(install_page))
         .route("/slack/commands", post(slash_command))
+        // The old manifest pointed the slash command at /slack/command.
+        .route("/slack/command", post(slash_command))
         .route("/slack/events", post(events))
+        .route("/slack/interactions", post(interactions))
         .route("/slack/verify", post(verify_token))
         .route("/slack/post", post(post_to_slack))
         .route("/slack/request/receive", get(receive_request))

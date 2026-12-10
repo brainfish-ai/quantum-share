@@ -12,14 +12,15 @@ function signSlackRequest(timestamp: string, body: string): string {
 }
 
 /**
- * The slack_context token from the "Share a link" button of a bare /qshare reply. The button
+ * The slack_context token from the "Open Quantum Share" button of a bare /qshare reply. The button
  * must be there and open the page that encrypts a secret (/), on the web app's own origin.
  */
 function shareLinkContext(result: any, apiBase: string): string {
   const url = (result.blocks ?? [])
-    .map((b: any) => b.accessory?.url)
+    .flatMap((b: any) => [b.accessory, ...(b.elements ?? [])])
+    .map((e: any) => e?.url)
     .find((u: unknown) => typeof u === 'string' && u.includes('slack_context='));
-  expect(url, 'the reply has a "Share a link" button with a slack_context token').toBeTruthy();
+  expect(url, 'the reply has an "Open Quantum Share" button with a slack_context token').toBeTruthy();
   const parsed = new URL(url);
   expect(parsed.origin).toBe(new URL(apiBase).origin);
   expect(parsed.pathname).toBe('/');

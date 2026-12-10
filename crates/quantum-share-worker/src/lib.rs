@@ -233,7 +233,7 @@ async fn fetch(
             };
 
             let res = slack_post::handle_post_to_slack(req, state).await?;
-            return Ok(secure(res.into(), &config, &path));
+            return Ok(secure(res, &config, &path));
         }
 
         // Try to load Slack config for hooks in the main router
@@ -259,7 +259,10 @@ async fn fetch(
                 .route("/slack", get(slack_routes::install_page))
                 .route("/slack/install", get(slack_routes::install_page))
                 .route("/slack/commands", post(slack_routes::slash_command))
+                // The old manifest pointed the slash command at /slack/command.
+                .route("/slack/command", post(slack_routes::slash_command))
                 .route("/slack/events", post(slack_routes::events))
+                .route("/slack/interactions", post(slack_routes::interactions))
                 .route("/slack/verify", post(slack_routes::verify_token))
                 .route("/slack/post", post(slack_routes::post_to_slack))
                 .route("/slack/request/receive", get(slack_routes::receive_request))

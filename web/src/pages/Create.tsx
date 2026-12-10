@@ -5,7 +5,7 @@ import { api, ApiError, type Expiration } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { formatTime, isEmail, secretLink } from '../lib/format';
-import { parseAndClearSlackContext, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
+import { parseAndClearSlackContext, verifySlackContext, postToSlack, slackPostMessage, type SlackContext } from '../lib/slack';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
@@ -253,7 +253,7 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
       await postToSlack(slackContext.token, full);
       setSlackPosted(true);
     } catch (err) {
-      setSlackError(err instanceof Error ? err.message : 'Failed to post to Slack');
+      setSlackError(err instanceof Error ? err.message : slackPostMessage('unknown'));
     } finally {
       setSlackPosting(false);
     }
@@ -371,7 +371,7 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
                         </Alert>
 
                         {slackError && (
-                          <Alert tone="danger" title="Failed to post">
+                          <Alert tone="danger" title="Couldn't post to Slack">
                             {slackError}
                           </Alert>
                         )}
@@ -408,7 +408,7 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
 
                   {slackError && (
                     <div className="mt-3">
-                      <Alert tone="danger" title="Failed to post">
+                      <Alert tone="danger" title="Couldn't post to Slack">
                         {slackError}
                       </Alert>
                     </div>

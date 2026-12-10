@@ -26,19 +26,43 @@ const server = createServer((req, res) => {
     // OAuth token exchange
     if (url.pathname === '/api/oauth.v2.access' && req.method === 'POST') {
       const params = new URLSearchParams(body);
+      // A code of "team:<id>" installs that team, so a test can have a workspace of its own.
+      const code = params.get('code') ?? '';
+      const team = code.startsWith('team:') ? code.slice(5) : 'T123TEST';
       respond(res, 200, {
         ok: true,
         access_token: 'xoxb-test-bot-token',
-        team: { id: 'T123TEST', name: 'Test Workspace' },
+        team: { id: team, name: 'Test Workspace' },
         bot_user_id: 'U123BOT',
         authed_user: { id: 'U123USER' },
       });
       return;
     }
 
-    // Post message (for DMs)
+    // A slash command's response_url: posts into the conversation the command came from.
+    // Recorded with channel "response:<id>"; an id starting with "expired" answers like Slack does
+    // after 30 minutes.
+    if (url.pathname.startsWith('/response/') && req.method === 'POST') {
+      const id = url.pathname.slice('/response/'.length);
+      if (id.startsWith('expired')) {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('expired_url');
+        return;
+      }
+      const data = JSON.parse(body);
+      store.messages.push({ channel: `response:${id}`, text: data.text, response_type: data.response_type, unfurl_links: data.unfurl_links, ts: `${Date.now()}.000000` });
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+
+    // Post message (for DMs). A channel starting with CNOTIN fails as if the bot weren't in it.
     if (url.pathname === '/api/chat.postMessage' && req.method === 'POST') {
       const data = JSON.parse(body);
+      if (String(data.channel).startsWith('CNOTIN')) {
+        respond(res, 200, { ok: false, error: 'not_in_channel' });
+        return;
+      }
       const record = {
         channel: data.channel,
         text: data.text,

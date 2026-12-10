@@ -8,7 +8,7 @@ Quantum Share can be installed as a Slack app to share secrets directly from Sla
 
 ## Security Note: Link Sharing Transit
 
-When you post a secret link to Slack via "Share a link instead":
+When you post a secret link to Slack from the share page (`/qshare` > **Open Quantum Share**):
 
 - The **full URL including the key fragment** passes through the Worker and Slack in transit
 - This is inherent to posting any link in Slack - the complete URL must be transmitted
@@ -38,21 +38,28 @@ This DM-based flow uses post-quantum encryption where only the recipient's brows
 
 **Receipts**: Bot DMs the sender when the recipient opens the secret or when it expires unopened.
 
-### Link Sharing (Secondary - "Share a link instead")
+### Link Sharing (`/qshare`)
 
-**For channel posts or when you prefer link sharing:**
+`/qshare` with nothing after it replies, only to you, with one line and one button:
 
-`/qshare` (without @mention) shows options:
-- **Request a secret from someone** (primary) - Use `/qshare @user` syntax
-- **Share a link instead** (secondary) - Opens the web app where you encrypt before upload. After creating the link, choose:
-  - **Post to Slack**: Bot posts the link to the channel. The complete URL including key fragment passes through Slack and our server in transit (see "Security Note" above).
-  - **Copy link instead**: Manual paste. Key never transits through Slack or server beyond the ciphertext at rest.
+> **Share a secret securely**
+> [Open Quantum Share]
+> Tip: `/qshare @user` to request a secret from someone.
+
+The button opens the share page for the conversation you ran the command in. Your browser encrypts the secret, and then you choose:
+
+- **Post to channel / Send DM**: posts the link into that conversation. The complete URL including the key fragment passes through Slack and our server in transit (see "Security Note" above); the page says so before you post.
+- **Copy link instead**: manual paste. The key never passes through Slack or our server.
+
+The post goes through the command's `response_url`, which Slack gives every slash command for replying where it was run. That works in DMs and private channels, where the bot isn't a member and couldn't post itself. The `response_url` travels in the button's context token, encrypted with `SLACK_TOKEN_ENCRYPTION_KEY`, so the browser can't read or use it, and only `https://hooks.slack.com/` URLs are accepted. `/qshare #channel` (a different channel) posts with the bot, which needs to be in a private channel.
+
+If a post fails, the page says why: the workspace isn't connected (`workspace_not_installed`), the app needs adding again (`workspace_reinstall_needed`), the button was used or expired (`token_used`, `token_expired`), or Slack refused it (`slack_error`, with Slack's code such as `not_in_channel`).
 
 ### Commands
 
+- `/qshare` - Open the share page (one button)
 - `/qshare @user` - Request flow
-- `/qshare` - Show options (request flow primary, link sharing secondary)
-- `/qshare help` - Show help
+- `/qshare help` - The full explanation
 
 ## Security
 
@@ -189,7 +196,7 @@ Until all three secrets are set, Slack stays off: `/slack/*` answers `503` with 
 
 ## Uninstalling
 
-When a workspace uninstalls the app or Slack revokes its tokens, the app receives an event and deletes the workspace's encrypted bot token. No other data is kept: context tokens expire after 5 minutes, and secrets and requests follow the same expiry rules as the rest of Quantum Share (1 hour to 1 week).
+When a workspace uninstalls the app or Slack revokes its tokens, the app receives an event and deletes the workspace's encrypted bot token. That needs **Event Subscriptions** on, with the request URL `https://share.brainfish.ai/slack/events` and the bot events `app_uninstalled` and `tokens_revoked` (the manifest has them). No other data is kept: context tokens expire after 5 minutes, and secrets and requests follow the same expiry rules as the rest of Quantum Share (1 hour to 1 week).
 
 ## Troubleshooting
 
@@ -209,9 +216,17 @@ The `SLACK_CLIENT_ID` or `SLACK_CLIENT_SECRET` is wrong or not set. Double-check
 
 Context tokens last 5 minutes. If you open the web app from a `/qshare` button and wait longer than that before creating the secret, the token expires. Run `/qshare` again.
 
+**`/qshare` says "Quantum Share isn't connected to this workspace yet"**, or the share page says so
+
+The workspace has no stored bot token, usually because the app was added with **Install to Workspace** on the app's settings page instead of https://share.brainfish.ai/slack/install. Only our OAuth stores the token. Add it again from `/slack/install`.
+
+**Buttons show a warning icon in Slack**
+
+Slack sends every button click to the app's interactivity request URL, even for link buttons, and shows a warning when there isn't one. Turn on **Interactivity & Shortcuts** with the request URL `https://share.brainfish.ai/slack/interactions` (the manifest has it).
+
 **Can't post the link back to Slack**
 
-The workspace's bot token is missing or invalid. Check:
+The page shows the reason. If the workspace's bot token is missing or invalid, check:
 
 - The app is installed in the workspace (re-install if needed).
 - The bot token is stored (for Worker: check KV namespace; for self-hosted: check Redis with key `slack:workspace:{team_id}`).

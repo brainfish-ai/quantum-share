@@ -77,6 +77,12 @@ pub struct ContextToken {
     pub target: Option<String>, // channel or user ID
     pub expires_at: i64,
     pub nonce: String,
+    /// The slash command's response_url, encrypted with the token key (associated data: the
+    /// nonce), so the link can be posted back into the conversation the command came from. That
+    /// works in DMs and private channels, where the bot isn't a member and chat.postMessage fails.
+    /// The browser carries it but can't read or use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
 /// Purpose-bound token for request flow steps
@@ -164,41 +170,47 @@ impl CommandResponse {
         self
     }
 
-    pub fn with_request_flow_primary(
-        mut self,
-        share_url: &str,
-        in_transit_disclosure: &str,
-    ) -> Self {
-        self.blocks = Some(vec![
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": self.text }
-            }),
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": "*Request a secret from someone*\nUse `/qshare @user` to have them securely send you a secret." }
-            }),
-            serde_json::json!({
-                "type": "divider"
-            }),
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": "*Or share a link instead*" },
-                "accessory": {
-                    "type": "button",
-                    "text": { "type": "plain_text", "text": "Share a link" },
-                    "url": share_url
-                }
-            }),
-            serde_json::json!({
-                "type": "context",
-                "elements": [{
-                    "type": "mrkdwn",
-                    "text": in_transit_disclosure
-                }]
-            }),
-        ]);
-        self
+    /// The reply to a bare `/qshare`: one line and one button that opens the share page. The page
+    /// explains what happens to the link, so the message doesn't repeat it.
+    pub fn share(share_url: &str) -> Self {
+        let text = "Share a secret securely";
+        Self {
+            response_type: "ephemeral".to_string(),
+            text: text.to_string(),
+            blocks: Some(vec![
+                serde_json::json!({
+                    "type": "section",
+                    "text": { "type": "mrkdwn", "text": format!("*{text}*") }
+                }),
+                serde_json::json!({
+                    "type": "actions",
+                    "elements": [{
+                        "type": "button",
+                        "text": { "type": "plain_text", "text": "Open Quantum Share" },
+                        "style": "primary",
+                        "url": share_url,
+                        "action_id": "open_quantum_share"
+                    }]
+                }),
+                serde_json::json!({
+                    "type": "context",
+                    "elements": [{
+                        "type": "mrkdwn",
+                        "text": "Tip: `/qshare @user` to request a secret from someone."
+                    }]
+                }),
+            ]),
+        }
+    }
+
+    /// The text of the message, for tests.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The Block Kit blocks of the message, for tests and previews.
+    pub fn blocks(&self) -> Option<&[serde_json::Value]> {
+        self.blocks.as_deref()
     }
 }
 
@@ -365,15 +377,32 @@ pub fn create_context_token(
     user_id: &str,
     target: Option<String>,
 ) -> Result<String> {
+    create_context_token_with_reply(config, workspace_id, user_id, target, None)
+}
+
+/// A context token that also carries the slash command's response_url, encrypted (see
+/// [`ContextToken::reply`]). A response_url that isn't Slack's is left out.
+pub fn create_context_token_with_reply(
+    config: &SlackConfig,
+    workspace_id: &str,
+    user_id: &str,
+    target: Option<String>,
+    response_url: Option<&str>,
+) -> Result<String> {
     let now = unix_now()?;
 
     let nonce = quantum_share_core::utils::generate_id()?;
+    let reply = match response_url.filter(|u| is_slack_response_url(u, &config.api_base_url)) {
+        Some(url) => Some(encrypt_token(url, &nonce, &config.token_encryption_key)?),
+        None => None,
+    };
     let token = ContextToken {
         workspace_id: workspace_id.to_string(),
         user_id: user_id.to_string(),
         target,
         expires_at: now + CONTEXT_TOKEN_TTL_SECS,
         nonce,
+        reply,
     };
 
     let json = serde_json::to_string(&token)?;
@@ -384,6 +413,33 @@ pub fn create_context_token(
 
     let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
     Ok(format!("{}.{}", encoded, signature))
+}
+
+/// Whether `url` is somewhere Slack sends slash command replies: https://hooks.slack.com/, or the
+/// configured API host (a mock in tests). Anything else is never posted to.
+pub fn is_slack_response_url(url: &str, api_base_url: &str) -> bool {
+    fn origin(u: &str) -> Option<&str> {
+        let rest = u
+            .strip_prefix("https://")
+            .or_else(|| u.strip_prefix("http://"))?;
+        let end = rest.find('/').unwrap_or(rest.len());
+        Some(&u[..u.len() - rest.len() + end])
+    }
+    if url.starts_with("https://hooks.slack.com/") {
+        return true;
+    }
+    match (origin(url), origin(api_base_url)) {
+        (Some(a), Some(b)) => a == b && url.len() > a.len() && url.as_bytes()[a.len()] == b'/',
+        _ => false,
+    }
+}
+
+/// The response_url a context token carries, if any and if it still decrypts.
+pub fn context_reply_url(config: &SlackConfig, context: &ContextToken) -> Option<String> {
+    let enc = context.reply.as_deref()?;
+    decrypt_token(enc, &context.nonce, &config.token_encryption_key)
+        .ok()
+        .filter(|u| is_slack_response_url(u, &config.api_base_url))
 }
 
 /// Generates a random OAuth state parameter
@@ -511,12 +567,14 @@ pub fn verify_request_flow_token(config: &SlackConfig, token: &str) -> Result<Re
 /// Generates help text for the /qshare command
 pub fn help_text() -> &'static str {
     "*Quantum Share for Slack*\n\n\
-     • `/qshare` or `/qshare @user` — Share a secret securely. Opens the web app where you encrypt before upload.\n\
-     • `/qshare request @user` — Request a secret from someone. They encrypt their reply to your post-quantum key.\n\
+     • `/qshare` — Share a secret. Opens Quantum Share, where your browser encrypts it, then post the one-time link here.\n\
+     • `/qshare @user` — Ask someone to send you a secret. Their browser encrypts it to a key made in yours, so the key never passes through Slack or our server.\n\
      • `/qshare help` — Show this help.\n\n\
-     Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. \
-     Links you post through Slack pass through Slack and our server in transit. \
-     Learn more at https://share.brainfish.ai/security"
+     *Good to know*\n\
+     • Quantum Share stores only ciphertext, and each link opens once.\n\
+     • When you post a link to Slack, the full link, key included, passes through Slack and our server on the way. We never store or log it. To avoid that, copy the link yourself or use `/qshare @user`.\n\
+     • Don't paste secrets into the command itself: Slack would see them.\n\n\
+     More at https://share.brainfish.ai/security"
 }
 
 pub fn encode_hex(data: &[u8]) -> String {

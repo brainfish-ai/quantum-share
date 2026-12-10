@@ -5,7 +5,7 @@ import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, unpackFile } from '../lib/envelope';
 import { formatTime, groupFingerprint, safetyCode, isEmail, requestLink } from '../lib/format';
-import { humanCheckMessage, parseAndClearSlackContext, slackTokenRejection, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
+import { humanCheckMessage, parseAndClearSlackContext, slackTokenRejection, verifySlackContext, postToSlack, slackPostMessage, type SlackContext } from '../lib/slack';
 import {
   addRequest,
   finishRequest,
@@ -256,7 +256,7 @@ function CreatedRequest({ row, slackSender, onDone }: { row: Row; slackSender?: 
       await postToSlack(slackContext.token, link);
       setSlackPosted(true);
     } catch (err) {
-      setSlackError(err instanceof Error ? err.message : 'Failed to post to Slack');
+      setSlackError(err instanceof Error ? err.message : slackPostMessage('unknown'));
     } finally {
       setSlackPosting(false);
     }
@@ -315,7 +315,7 @@ function CreatedRequest({ row, slackSender, onDone }: { row: Row; slackSender?: 
               {slackPosting ? <Spinner label="Sending" /> : 'Send via Slack'}
             </button>
             {slackError && (
-              <Alert tone="danger" title="Failed to send">
+              <Alert tone="danger" title="Couldn't send via Slack">
                 {slackError}
               </Alert>
             )}
