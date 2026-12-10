@@ -173,13 +173,4 @@ impl SlackBackend for WorkerBackend {
             Ok(true)
         })
     }
-
-    fn secret_metadata(
-        &self,
-        id: &str,
-    ) -> impl std::future::Future<Output = Result<Option<quantum_share_core::types::SecretMetadata>>>
-           + Send {
-        // Delegate to the backend's secret_metadata implementation
-        quantum_share_server::backend::Backend::secret_metadata(self, id)
-    }
 }

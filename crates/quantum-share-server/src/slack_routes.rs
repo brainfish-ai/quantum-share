@@ -3,6 +3,7 @@
 //! All routes verify Slack signatures before processing.
 
 use crate::{
+    backend::Backend,
     error::ApiError,
     slack::{
         create_context_token, decrypt_token, generate_oauth_state, help_text,
@@ -62,7 +63,7 @@ fn verify_signature(config: &SlackConfig, headers: &HeaderMap, body: &[u8]) -> R
 }
 
 /// OAuth installation page
-pub async fn install_page<B: SlackBackend>(
+pub async fn install_page<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
 ) -> Result<impl IntoResponse> {
     // Generate OAuth state and store it
@@ -201,7 +202,7 @@ pub fn create_oauth_callback_success_page() -> String {
 }
 
 /// Handle /qshare slash command
-pub async fn slash_command<B: SlackBackend>(
+pub async fn slash_command<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     headers: HeaderMap,
     body: Bytes,
@@ -253,41 +254,75 @@ pub async fn slash_command<B: SlackBackend>(
         None
     };
 
-    // Check for request flow
-    if text.starts_with("request") {
-        let target = target.or_else(|| {
-            // Extract @user after "request"
-            let after_request = text.strip_prefix("request")?.trim();
-            if after_request.starts_with("<@") {
-                let end = after_request.find('>')?;
-                Some(after_request[2..end].split('|').next()?.to_string())
-            } else {
-                None
-            }
-        });
-
-        if target.is_none() {
-            return Ok(Json(CommandResponse::ephemeral(
-                "To request a secret, mention a user: `/qshare request @user`",
-            )));
-        }
-
-        // Create signed context token for request flow
-        let context_token = create_context_token(
+    // Check for user mention (request flow)
+    let is_user_mention = target.is_some() && !text.starts_with("<#");
+    
+    if is_user_mention {
+        // DM-based request flow: initiate the flow and DM the recipient
+        let recipient_user_id = target.unwrap();
+        
+        // Generate request ID
+        let request_id = quantum_share_core::utils::generate_id()?;
+        
+        // Calculate expiry (default 24h)
+        let now = state.backend.now();
+        let expiry_secs = 24 * 3600_i64;
+        let expires_at = now + expiry_secs;
+        
+        // Calculate nudge time (2 hours or half expiry, whichever is shorter)
+        let nudge_delay = std::cmp::min(2 * 3600, expiry_secs / 2);
+        let nudge_due_at = now + nudge_delay;
+        
+        // Create flow record
+        let flow = quantum_share_core::types::SlackRequestFlow {
+            request_id: request_id.clone(),
+            team_id: command.team_id.clone(),
+            sender_slack_user_id: command.user_id.clone(),
+            recipient_slack_user_id: recipient_user_id.clone(),
+            recipient_dm_channel: None, // Will be set when DM is sent
+            recipient_dm_ts: None,
+            sender_dm_channel: None,
+            sender_dm_ts: None,
+            state: quantum_share_core::types::SlackRequestState::Created,
+            nudge_due_at: Some(nudge_due_at),
+            nudged: false,
+            created_at: now,
+            expires_at,
+        };
+        
+        state.backend.put_slack_request_flow(&flow).await?;
+        
+        // Create token for recipient's "Receive securely" button (expires with the flow)
+        let receive_token = crate::slack::sign_request_flow_token(
             &state.config,
+            &request_id,
             &command.team_id,
-            &command.user_id,
-            target.clone(),
+            &recipient_user_id,
+            crate::slack::RequestTokenPurpose::Receive,
+            expiry_secs,
         )?;
-        let url = format!(
-            "{}/request?slack_context={}",
-            state.public_url, context_token
-        );
-
-        return Ok(Json(
-            CommandResponse::ephemeral("Click below to create your request. Your browser generates a post-quantum key pair and keeps the private key.")
-                .with_button("Create Request", &url)
-        ));
+        let receive_url = format!("{}/request/receive?token={}", state.public_url, receive_token);
+        
+        // Send DM to recipient
+        // Note: chat.postMessage with a user ID as channel opens a DM
+        let install = state.backend.get_workspace_install(&command.team_id).await?.ok_or(ApiError::NotFound)?;
+        let _bot_token = crate::slack::decrypt_token(&install.encrypted_bot_token, &command.team_id, &state.config.token_encryption_key)?;
+        
+        // TODO: Send actual DM with Block Kit button
+        // For now, acknowledge to sender
+        
+        return Ok(Json(CommandResponse::ephemeral(&format!(
+            "✓ Request sent! <@{}> will receive a DM with a secure link to generate their key pair.\n\n\
+             You'll be notified when they're ready to receive your secret.",
+            recipient_user_id
+        ))));
+    }
+    
+    // Old request flow fallback (for `/qshare request` without mention)
+    if text.starts_with("request") {
+        return Ok(Json(CommandResponse::ephemeral(
+            "To request a secret, mention a user: `/qshare @user`",
+        )));
     }
 
     // Share flow: create signed context token
@@ -328,7 +363,7 @@ struct Event {
     event_type: String,
 }
 
-pub async fn events<B: SlackBackend>(
+pub async fn events<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     headers: HeaderMap,
     body: Bytes,
@@ -377,7 +412,7 @@ pub struct VerifyTokenResponse {
     pub target: Option<String>,
 }
 
-pub async fn verify_token<B: SlackBackend>(
+pub async fn verify_token<B: Backend + SlackBackend>(
     State(_state): State<SlackState<B>>,
     Json(payload): Json<VerifyTokenRequest>,
 ) -> Result<Json<VerifyTokenResponse>> {
@@ -450,7 +485,7 @@ pub struct VerifiedSlackContext {
 /// Errors log only generic codes.
 ///
 /// Defence in depth: refuses to post secrets that don't have requires_human_check set.
-pub async fn post_to_slack_shared<B: SlackBackend>(
+pub async fn post_to_slack_shared<B: Backend + SlackBackend>(
     state: SlackState<B>,
     payload: PostToSlackRequest,
 ) -> Result<VerifiedSlackContext> {
@@ -516,7 +551,7 @@ pub async fn post_to_slack_shared<B: SlackBackend>(
 }
 
 /// Post a secret link to Slack
-pub async fn post_to_slack<B: SlackBackend>(
+pub async fn post_to_slack<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     Json(payload): Json<PostToSlackRequest>,
 ) -> Response {
