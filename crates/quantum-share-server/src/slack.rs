@@ -41,8 +41,6 @@ pub fn unix_now() -> Result<i64> {
 
 /// Reject requests older than 5 minutes to prevent replay attacks
 const MAX_TIMESTAMP_AGE_SECS: i64 = 300;
-/// Context tokens expire after 5 minutes
-const CONTEXT_TOKEN_TTL_SECS: i64 = 300;
 /// OAuth state tokens expire after 10 minutes
 pub const OAUTH_STATE_TTL_SECS: i64 = 600;
 
@@ -67,16 +65,6 @@ pub struct WorkspaceInstall {
     pub encrypted_bot_token: String,
     pub installed_at: i64,
     pub bot_user_id: String,
-}
-
-/// A signed, short-lived token for the share flow
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ContextToken {
-    pub workspace_id: String,
-    pub user_id: String,
-    pub target: Option<String>, // channel or user ID
-    pub expires_at: i64,
-    pub nonce: String,
 }
 
 /// Purpose-bound token for request flow steps
@@ -164,41 +152,48 @@ impl CommandResponse {
         self
     }
 
-    pub fn with_request_flow_primary(
-        mut self,
-        share_url: &str,
-        in_transit_disclosure: &str,
-    ) -> Self {
-        self.blocks = Some(vec![
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": self.text }
-            }),
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": "*Request a secret from someone*\nUse `/qshare @user` to have them securely send you a secret." }
-            }),
-            serde_json::json!({
-                "type": "divider"
-            }),
-            serde_json::json!({
-                "type": "section",
-                "text": { "type": "mrkdwn", "text": "*Or share a link instead*" },
-                "accessory": {
-                    "type": "button",
-                    "text": { "type": "plain_text", "text": "Share a link" },
-                    "url": share_url
-                }
-            }),
-            serde_json::json!({
-                "type": "context",
-                "elements": [{
-                    "type": "mrkdwn",
-                    "text": in_transit_disclosure
-                }]
-            }),
-        ]);
-        self
+    /// The reply to a bare `/qshare`: one line and one button that opens Quantum Share (no token, nothing
+    /// from the conversation). The page
+    /// explains what happens to the link, so the message doesn't repeat it.
+    pub fn share(share_url: &str) -> Self {
+        let text = "Share a secret securely";
+        Self {
+            response_type: "ephemeral".to_string(),
+            text: text.to_string(),
+            blocks: Some(vec![
+                serde_json::json!({
+                    "type": "section",
+                    "text": { "type": "mrkdwn", "text": format!("*{text}*") }
+                }),
+                serde_json::json!({
+                    "type": "actions",
+                    "elements": [{
+                        "type": "button",
+                        "text": { "type": "plain_text", "text": "Open Quantum Share" },
+                        "style": "primary",
+                        "url": share_url,
+                        "action_id": "open_quantum_share"
+                    }]
+                }),
+                serde_json::json!({
+                    "type": "context",
+                    "elements": [{
+                        "type": "mrkdwn",
+                        "text": "Tip: `/qshare @user` to request a secret from someone."
+                    }]
+                }),
+            ]),
+        }
+    }
+
+    /// The text of the message, for tests.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The Block Kit blocks of the message, for tests and previews.
+    pub fn blocks(&self) -> Option<&[serde_json::Value]> {
+        self.blocks.as_deref()
     }
 }
 
@@ -358,80 +353,9 @@ pub fn decrypt_token(encrypted_hex: &str, team_id: &str, key_hex: &str) -> Resul
     })
 }
 
-/// Creates a signed context token
-pub fn create_context_token(
-    config: &SlackConfig,
-    workspace_id: &str,
-    user_id: &str,
-    target: Option<String>,
-) -> Result<String> {
-    let now = unix_now()?;
-
-    let nonce = quantum_share_core::utils::generate_id()?;
-    let token = ContextToken {
-        workspace_id: workspace_id.to_string(),
-        user_id: user_id.to_string(),
-        target,
-        expires_at: now + CONTEXT_TOKEN_TTL_SECS,
-        nonce,
-    };
-
-    let json = serde_json::to_string(&token)?;
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
-        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
-    mac.update(json.as_bytes());
-    let signature = encode_hex(&mac.finalize().into_bytes());
-
-    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
-    Ok(format!("{}.{}", encoded, signature))
-}
-
 /// Generates a random OAuth state parameter
 pub fn generate_oauth_state() -> Result<String> {
     Ok(quantum_share_core::utils::generate_id()?)
-}
-
-/// Verifies and decodes a context token
-pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<ContextToken> {
-    let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 2 {
-        return Err(ApiError::BadRequest(
-            "invalid_token",
-            "context token format is invalid".into(),
-        ));
-    }
-
-    let json_bytes = quantum_share_core::utils::base64_to_bytes(parts[0])
-        .map_err(|_| ApiError::BadRequest("invalid_token", "token decode failed".into()))?;
-    let json = String::from_utf8(json_bytes)
-        .map_err(|_| ApiError::BadRequest("invalid_token", "token is not valid utf8".into()))?;
-
-    // Verify signature
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
-        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
-    mac.update(json.as_bytes());
-    let expected_sig = encode_hex(&mac.finalize().into_bytes());
-
-    if parts[1] != expected_sig {
-        return Err(ApiError::Forbidden(
-            "invalid_token",
-            "token signature verification failed".into(),
-        ));
-    }
-
-    let context: ContextToken = serde_json::from_str(&json)?;
-
-    // Check expiry
-    let now = unix_now()?;
-
-    if now > context.expires_at {
-        return Err(ApiError::Forbidden(
-            "token_expired",
-            "context token has expired".into(),
-        ));
-    }
-
-    Ok(context)
 }
 
 /// Signs a request flow token with an expiry appropriate for the purpose
@@ -511,12 +435,14 @@ pub fn verify_request_flow_token(config: &SlackConfig, token: &str) -> Result<Re
 /// Generates help text for the /qshare command
 pub fn help_text() -> &'static str {
     "*Quantum Share for Slack*\n\n\
-     • `/qshare` or `/qshare @user` — Share a secret securely. Opens the web app where you encrypt before upload.\n\
-     • `/qshare request @user` — Request a secret from someone. They encrypt their reply to your post-quantum key.\n\
+     • `/qshare` — Share a secret. Opens Quantum Share, where your browser encrypts it and gives you a one-time link to send yourself.\n\
+     • `/qshare @user` — Ask someone to send you a secret. Their browser encrypts it to a key made in yours, so the key never passes through Slack or our server.\n\
      • `/qshare help` — Show this help.\n\n\
-     Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and each link opens once. \
-     Links you post through Slack pass through Slack and our server in transit. \
-     Learn more at https://share.brainfish.ai/security"
+     *Good to know*\n\
+     • Quantum Share never posts a secret link to Slack. The key stays in your browser.\n\
+     • Quantum Share stores only ciphertext, and each link opens once.\n\
+     • Don't paste secrets into the command itself: Slack would see them.\n\n\
+     More at https://share.brainfish.ai/security"
 }
 
 pub fn encode_hex(data: &[u8]) -> String {
@@ -558,10 +484,6 @@ pub mod router_support {
             &self,
             team_id: &str,
         ) -> impl Future<Output = Result<()>> + Send;
-
-        /// Mark a context token as used (single-use check)
-        fn mark_context_token_used(&self, nonce: &str)
-            -> impl Future<Output = Result<bool>> + Send;
 
         /// Store OAuth state parameter with TTL (for CSRF protection)
         fn put_oauth_state(

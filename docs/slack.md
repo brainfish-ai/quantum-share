@@ -6,16 +6,13 @@ Quantum Share can be installed as a Slack app to share secrets directly from Sla
 - Cloudflare Worker (`quantum-share-worker`) - full support
 - Self-hosted API (`quantum-share-api`) - full support (requires Redis)
 
-## Security Note: Link Sharing Transit
+## Secret links are never posted to Slack
 
-When you post a secret link to Slack via "Share a link instead":
+Quantum Share never posts a secret link to Slack, and no endpoint can. A secret link carries its decryption key after the `#`, so posting it would send the complete URL, key included, through our server and Slack.
 
-- The **full URL including the key fragment** passes through the Worker and Slack in transit
-- This is inherent to posting any link in Slack - the complete URL must be transmitted
-- The link works like any other share link: recipient opens it, browser decrypts client-side
-- The stored ciphertext remains zero-knowledge (server never decrypts)
-
-The key fragment travels in the URL for all Slack-posted links. This is by design: Slack must receive the complete URL to post it.
+- `/qshare` opens Quantum Share and nothing more. Your browser encrypts the secret and shows you the link, and you copy it and send it however you like.
+- `/qshare @user` is the way to move a secret through Slack: the recipient's browser makes the key, so the key never passes through Slack or our server (see below).
+- The server only ever stores ciphertext, and it never sees plaintext or a key.
 
 ## How it works
 
@@ -38,21 +35,23 @@ This DM-based flow uses post-quantum encryption where only the recipient's brows
 
 **Receipts**: Bot DMs the sender when the recipient opens the secret or when it expires unopened.
 
-### Link Sharing (Secondary - "Share a link instead")
+### Share a secret (`/qshare`)
 
-**For channel posts or when you prefer link sharing:**
+`/qshare` with nothing after it replies, only to you, with one line and one button:
 
-`/qshare` (without @mention) shows options:
-- **Request a secret from someone** (primary) - Use `/qshare @user` syntax
-- **Share a link instead** (secondary) - Opens the web app where you encrypt before upload. After creating the link, choose:
-  - **Post to Slack**: Bot posts the link to the channel. The complete URL including key fragment passes through Slack and our server in transit (see "Security Note" above).
-  - **Copy link instead**: Manual paste. Key never transits through Slack or server beyond the ciphertext at rest.
+> **Share a secret securely**
+> [Open Quantum Share]
+> Tip: `/qshare @user` to request a secret from someone.
+
+The button opens https://share.brainfish.ai (your deployment's `PUBLIC_URL`). It carries no token and nothing from the conversation. Your browser encrypts the secret, and you copy the link yourself. Nothing is posted to Slack for you.
+
+`/qshare #channel` and anything else that isn't `@user` or `help` gets the same reply. If the text looks like a secret (long, or containing "password", "secret", "token" or "key"), the reply first says not to paste secrets into the command, because Slack would see them, and then shows the same button.
 
 ### Commands
 
+- `/qshare` - Open Quantum Share (one button)
 - `/qshare @user` - Request flow
-- `/qshare` - Show options (request flow primary, link sharing secondary)
-- `/qshare help` - Show help
+- `/qshare help` - The full explanation
 
 ## Security
 
@@ -62,26 +61,24 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 
 - **Encryption happens in the browser**: Both share and request flows open the web app. Your browser encrypts before sending anything to the server.
 
-- **Keys stay in the URL fragment**: Browsers don't send the part after `#` to servers, and Slack's link previews can't burn one-time secrets because the web app asks for confirmation before decrypting.
+- **Keys stay in the URL fragment**: Browsers don't send the part after `#` to servers, and the app never posts a secret link to Slack.
 
-- **Context tokens are signed and short-lived**: When you click a button from `/qshare`, the app creates a signed token that identifies your workspace, your user, and optionally the target channel or person. The token expires after 5 minutes and can only be used once.
+- **Request-flow tokens are signed, single-use and short-lived**: The buttons in the `/qshare @user` DMs carry signed tokens bound to a purpose and a Slack user (see the threat model below).
 
 - **Workspace bot tokens are encrypted at rest**: When a workspace installs the app via OAuth, the app encrypts its bot token with XChaCha20-Poly1305 before storing it. Each token is bound to its `team_id` as associated data, uses a fresh random nonce, and includes authentication tags that reject any tampering.
 
 - **Request signatures are verified**: Every request from Slack (slash commands, events, OAuth callback) is verified against Slack's signature with a timestamp replay window, so the app only acts on requests that came from Slack within the last 5 minutes.
 
-- **Human verification**: Secrets created with Slack context require passing a Turnstile challenge before opening. This prevents automated Slack link unfurlers from opening one-time secrets. The check is fail-closed: if Turnstile isn't configured, the secret returns 403 Forbidden rather than bypassing the check.
+- **Human verification**: Replies sent through the request flow require passing a Turnstile challenge before they can be collected. This prevents automated Slack link unfurlers from opening one-time secrets. The check is fail-closed: if Turnstile isn't configured, the secret returns 403 Forbidden rather than bypassing the check.
 
-- **No logging of posted links**: When you post a secret link to Slack, the app never logs the request body, the full link, or any URL fragments. Only generic error codes are logged without exposing user data.
-
-- **Slack link unfurling is disabled**: When the app posts a secret link to Slack, it sets `unfurl_links: false` and `unfurl_media: false` to prevent Slack from fetching and previewing the link.
+- **No endpoint posts links to Slack**: The old `/slack/post` and `/slack/verify` endpoints were removed, so there is nothing that could be asked to relay a link, and nothing that logs one.
 
 ## Threat Model: Request Flow
 
-The DM-based request flow provides stronger security guarantees than link sharing:
+The DM-based request flow is the only way a secret moves through Slack, and it never carries a key:
 
 **What Slack and our server can see:**
-- Signed, single-use, purpose-bound tokens (5min expiry for slash command, 24h default for DM buttons)
+- Signed, single-use, purpose-bound tokens (24h default for DM buttons)
 - Request metadata (sender/recipient user IDs, Slack team ID, flow state)
 - Recipient's public key (ML-KEM-768 + X25519) - generated in recipient's browser
 - Public key fingerprint - **relayed via our bot** to the sender's browser for verification
@@ -122,9 +119,7 @@ The DM-based request flow provides stronger security guarantees than link sharin
 
 8. **Automated secret collection**: Replies via Slack request flow require passing Turnstile + motorprint bot detection before the secret can be collected. This prevents automated scrapers from burning secrets through the Slack bot.
 
-**Comparison to link sharing:**
-- Link sharing: Complete URL (including key fragment) passes through Slack and server when posted. Anyone with the URL can open the secret.
-- Request flow: Private key never leaves recipient's browser. Server and Slack see only public key and ciphertext. Only the specific recipient's browser can decrypt it.
+**Why secret links aren't posted:** a secret link includes its key after the `#`. Posting it would send the complete URL through Slack and our server, and anyone with the link could open the secret. In the request flow the private key never leaves the recipient's browser, and the server and Slack see only the public key and ciphertext.
 
 **Honest assessment:**
 - Against network eavesdroppers or leaked databases: Very strong protection (end-to-end encrypted, post-quantum secure)
@@ -138,7 +133,7 @@ The DM-based request flow provides stronger security guarantees than link sharin
 Go to https://share.brainfish.ai/slack and click "Add to Slack". The app requests these permissions:
 
 - `commands` — to register `/qshare`
-- `chat:write` — to post messages (DMs for request flow, channel posts for link sharing)
+- `chat:write` — to send the request-flow DMs
 - `im:write` — to open DM channels for the request flow
 - `users:read` — to look up user names for DMs
 
@@ -189,7 +184,7 @@ Until all three secrets are set, Slack stays off: `/slack/*` answers `503` with 
 
 ## Uninstalling
 
-When a workspace uninstalls the app or Slack revokes its tokens, the app receives an event and deletes the workspace's encrypted bot token. No other data is kept: context tokens expire after 5 minutes, and secrets and requests follow the same expiry rules as the rest of Quantum Share (1 hour to 1 week).
+When a workspace uninstalls the app or Slack revokes its tokens, the app receives an event and deletes the workspace's encrypted bot token. That needs **Event Subscriptions** on, with the request URL `https://share.brainfish.ai/slack/events` and the bot events `app_uninstalled` and `tokens_revoked` (the manifest has them). No other data is kept: secrets and requests follow the same expiry rules as the rest of Quantum Share (1 hour to 1 week).
 
 ## Troubleshooting
 
@@ -205,20 +200,13 @@ On the Worker, one of `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_S
 
 The `SLACK_CLIENT_ID` or `SLACK_CLIENT_SECRET` is wrong or not set. Double-check them in **Basic Information** > **App Credentials**.
 
-**Context token expired**
+**`/qshare` says "Quantum Share isn't connected to this workspace yet"**
 
-Context tokens last 5 minutes. If you open the web app from a `/qshare` button and wait longer than that before creating the secret, the token expires. Run `/qshare` again.
+The workspace has no stored bot token, usually because the app was added with **Install to Workspace** on the app's settings page instead of https://share.brainfish.ai/slack/install. Only our OAuth stores the token. Add it again from `/slack/install`.
 
-**Can't post the link back to Slack**
+**Buttons show a warning icon in Slack**
 
-The workspace's bot token is missing or invalid. Check:
-
-- The app is installed in the workspace (re-install if needed).
-- The bot token is stored (for Worker: check KV namespace; for self-hosted: check Redis with key `slack:workspace:{team_id}`).
-- The bot token decrypts correctly (the encryption key hasn't changed since install).
-- Redis is accessible (for self-hosted: verify `REDIS_URL` and that Redis is running).
-
-If the token was revoked, Slack sends a `tokens_revoked` event and the app deletes the entry. The workspace needs to re-install the app.
+Slack sends every button click to the app's interactivity request URL, even for link buttons, and shows a warning when there isn't one. Turn on **Interactivity & Shortcuts** with the request URL `https://share.brainfish.ai/slack/interactions` (the manifest has it).
 
 **Self-hosted: Slack routes not mounting**
 

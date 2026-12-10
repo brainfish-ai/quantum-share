@@ -26,10 +26,13 @@ const server = createServer((req, res) => {
     // OAuth token exchange
     if (url.pathname === '/api/oauth.v2.access' && req.method === 'POST') {
       const params = new URLSearchParams(body);
+      // A code of "team:<id>" installs that team, so a test can have a workspace of its own.
+      const code = params.get('code') ?? '';
+      const team = code.startsWith('team:') ? code.slice(5) : 'T123TEST';
       respond(res, 200, {
         ok: true,
         access_token: 'xoxb-test-bot-token',
-        team: { id: 'T123TEST', name: 'Test Workspace' },
+        team: { id: team, name: 'Test Workspace' },
         bot_user_id: 'U123BOT',
         authed_user: { id: 'U123USER' },
       });

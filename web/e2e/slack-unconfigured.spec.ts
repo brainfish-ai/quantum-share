@@ -10,7 +10,6 @@ test.describe('Slack not configured', () => {
     ['GET', '/slack/install'],
     ['POST', '/slack/commands'],
     ['POST', '/slack/events'],
-    ['POST', '/slack/post'],
     ['GET', '/slack/oauth/callback?code=x&state=y'],
   ] as const) {
     test(`${method} ${path} says Slack isn't configured, not a 500`, async ({ request }) => {

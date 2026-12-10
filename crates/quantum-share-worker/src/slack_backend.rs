@@ -13,8 +13,6 @@ use crate::backend::WorkerBackend;
 
 const WORKSPACE_KV: &str = "SLACK_WORKSPACES";
 const TOKEN_NONCE_KV: &str = "SLACK_NONCES";
-/// Context tokens expire after 5 minutes
-const NONCE_TTL_SECS: u64 = 300;
 
 // Helper to get KV namespaces for Slack
 fn get_kv(env: &worker::Env, binding: &str) -> Result<KvStore> {
@@ -84,40 +82,6 @@ impl SlackBackend for WorkerBackend {
                 .map_err(|e| ApiError::storage(format!("KV delete: {e}")))?;
 
             Ok(())
-        })
-    }
-
-    fn mark_context_token_used(
-        &self,
-        nonce: &str,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send {
-        let env = self.env.clone();
-        let nonce = nonce.to_string();
-        worker::send::SendFuture::new(async move {
-            let kv = get_kv(&env, TOKEN_NONCE_KV)?;
-            let key = format!("nonce:{}", nonce);
-
-            // Check if already used
-            let exists = kv
-                .get(&key)
-                .text()
-                .await
-                .map_err(|e| ApiError::storage(format!("KV get nonce: {e}")))?
-                .is_some();
-
-            if exists {
-                return Ok(false); // Already used
-            }
-
-            // Mark as used with TTL matching token expiry
-            kv.put(&key, "used")
-                .map_err(|e| ApiError::storage(format!("KV put nonce: {e}")))?
-                .expiration_ttl(NONCE_TTL_SECS)
-                .execute()
-                .await
-                .map_err(|e| ApiError::storage(format!("KV put nonce execute: {e}")))?;
-
-            Ok(true)
         })
     }
 

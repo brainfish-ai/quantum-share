@@ -281,10 +281,6 @@ impl crate::slack::router_support::SlackBackend for MemoryBackend {
         Ok(())
     }
 
-    async fn mark_context_token_used(&self, _nonce: &str) -> Result<bool> {
-        Ok(true)
-    }
-
     async fn put_oauth_state(&self, _state: &str, _ttl_secs: i64) -> Result<()> {
         Ok(())
     }

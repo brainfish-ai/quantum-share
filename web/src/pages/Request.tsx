@@ -5,7 +5,7 @@ import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, unpackFile } from '../lib/envelope';
 import { formatTime, groupFingerprint, safetyCode, isEmail, requestLink } from '../lib/format';
-import { humanCheckMessage, parseAndClearSlackContext, slackTokenRejection, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
+import { humanCheckMessage, slackTokenRejection } from '../lib/slack';
 import {
   addRequest,
   finishRequest,
@@ -229,38 +229,8 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest, slackSende
 }
 
 function CreatedRequest({ row, slackSender, onDone }: { row: Row; slackSender?: string; onDone: () => void }) {
-  const [slackContext, setSlackContext] = useState<{ token: string; context: SlackContext } | null>(null);
-  const [slackPosting, setSlackPosting] = useState(false);
-  const [slackPosted, setSlackPosted] = useState(false);
-  const [slackError, setSlackError] = useState<string>();
   const link = requestLink(row.id, row.fingerprint);
   const safetyCodeValue = safetyCode(row.fingerprint);
-
-  // Check for Slack context on mount
-  useEffect(() => {
-    const token = parseAndClearSlackContext();
-    if (token) {
-      verifySlackContext(token).then((context) => {
-        if (context) {
-          setSlackContext({ token, context });
-        }
-      });
-    }
-  }, []);
-
-  async function handlePostToSlack() {
-    if (!slackContext) return;
-    setSlackPosting(true);
-    setSlackError(undefined);
-    try {
-      await postToSlack(slackContext.token, link);
-      setSlackPosted(true);
-    } catch (err) {
-      setSlackError(err instanceof Error ? err.message : 'Failed to post to Slack');
-    } finally {
-      setSlackPosting(false);
-    }
-  }
 
   return (
     <Card>
@@ -298,35 +268,6 @@ function CreatedRequest({ row, slackSender, onDone }: { row: Row; slackSender?: 
           testId="request-link"
           hint="Share this link with the person who has the secret."
         />
-        
-        {slackContext && !slackPosted && (
-          <div className="rounded-md border border-line p-4">
-            <p className="mb-3 text-sm text-ink-subtle">
-              {slackContext.context.target
-                ? `Send this request via Slack ${slackContext.context.target.startsWith('C') ? 'channel' : 'DM'}`
-                : 'Send this request via Slack DM'}
-            </p>
-            <button
-              type="button"
-              className="btn-primary w-full"
-              onClick={handlePostToSlack}
-              disabled={slackPosting}
-            >
-              {slackPosting ? <Spinner label="Sending" /> : 'Send via Slack'}
-            </button>
-            {slackError && (
-              <Alert tone="danger" title="Failed to send">
-                {slackError}
-              </Alert>
-            )}
-          </div>
-        )}
-
-        {slackPosted && (
-          <Alert tone="success" title="Sent via Slack">
-            The request link has been sent. You'll see the reply here when it's ready.
-          </Alert>
-        )}
 
         <Alert tone="warning" title="The key that reads the reply is only in this browser">
           If you clear site data or switch browsers, you won't be able to read it.{' '}
