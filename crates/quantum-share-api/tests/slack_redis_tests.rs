@@ -22,8 +22,8 @@ fn test_slack_config() -> SlackConfig {
         client_id: "test_client".to_string(),
         client_secret: "test_secret".to_string(),
         signing_secret: "test_signing_secret_long_enough_for_hmac".to_string(),
-        token_encryption_key:
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        token_encryption_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .to_string(),
     }
 }
 
@@ -99,9 +99,8 @@ impl quantum_share_server::backend::Backend for TestRedisBackend {
     async fn get_request(
         &self,
         _id: &str,
-    ) -> quantum_share_server::backend::Result<
-        Option<quantum_share_server::backend::RequestRecord>,
-    > {
+    ) -> quantum_share_server::backend::Result<Option<quantum_share_server::backend::RequestRecord>>
+    {
         Ok(None)
     }
 
@@ -121,10 +120,7 @@ impl quantum_share_server::backend::Backend for TestRedisBackend {
         Ok(quantum_share_server::backend::TakeReply::NotFound)
     }
 
-    async fn delete_request(
-        &self,
-        _id: &str,
-    ) -> quantum_share_server::backend::Result<()> {
+    async fn delete_request(&self, _id: &str) -> quantum_share_server::backend::Result<()> {
         Ok(())
     }
 
@@ -291,10 +287,7 @@ impl SlackBackend for TestRedisBackend {
         Ok(())
     }
 
-    async fn verify_oauth_state(
-        &self,
-        state: &str,
-    ) -> quantum_share_server::backend::Result<bool> {
+    async fn verify_oauth_state(&self, state: &str) -> quantum_share_server::backend::Result<bool> {
         use fred::interfaces::KeysInterface;
         let key = format!("slack:oauth:{}", state);
         let result: Option<String> = self.redis.getdel(key).await.map_err(|e| {
@@ -337,16 +330,10 @@ async fn test_context_token_replay_rejected() {
     let backend = TestRedisBackend { redis };
 
     // First use succeeds
-    assert!(backend
-        .mark_context_token_used("test_nonce")
-        .await
-        .unwrap());
+    assert!(backend.mark_context_token_used("test_nonce").await.unwrap());
 
     // Replay is rejected
-    assert!(!backend
-        .mark_context_token_used("test_nonce")
-        .await
-        .unwrap());
+    assert!(!backend.mark_context_token_used("test_nonce").await.unwrap());
 }
 
 #[tokio::test]
@@ -355,7 +342,9 @@ async fn test_workspace_install_encrypted_roundtrip() {
         eprintln!("Skipping test: REDIS_URL not set");
         return;
     };
-    let backend = TestRedisBackend { redis: redis.clone() };
+    let backend = TestRedisBackend {
+        redis: redis.clone(),
+    };
     let config = test_slack_config();
 
     let bot_token = "xoxb-secret-bot-token-12345";
@@ -426,5 +415,8 @@ async fn test_concurrent_context_token_exactly_one_succeeds() {
         .map(|r| r.unwrap())
         .collect();
     let success_count = results.iter().filter(|&&b| b).count();
-    assert_eq!(success_count, 1, "Exactly one concurrent use should succeed");
+    assert_eq!(
+        success_count, 1,
+        "Exactly one concurrent use should succeed"
+    );
 }

@@ -475,7 +475,7 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
     ) -> quantum_share_server::backend::Result<()> {
         let key = format!("slack:workspace:{}", install.team_id);
         let value = serde_json::to_string(install)?;
-        
+
         // Store with 10 year TTL (workspace installs persist until uninstall)
         let _: () = self
             .redis
@@ -550,10 +550,7 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
         Ok(())
     }
 
-    async fn verify_oauth_state(
-        &self,
-        state: &str,
-    ) -> quantum_share_server::backend::Result<bool> {
+    async fn verify_oauth_state(&self, state: &str) -> quantum_share_server::backend::Result<bool> {
         let key = format!("slack:oauth:{}", state);
         // Atomic GETDEL - get the value and delete in one operation
         let result: Option<String> = self.redis.getdel(key).await.map_err(storage)?;
