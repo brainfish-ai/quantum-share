@@ -370,14 +370,12 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
               )}
             </div>
           )}
-        )}
 
         {slackPosted && (
             <Alert tone="success" title="Posted to Slack">
               The link has been sent.
             </Alert>
           )}
-        )}
 
         <div className="border-t border-line pt-6">
           <button type="button" className="btn-secondary" onClick={onReset}>
