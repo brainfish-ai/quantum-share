@@ -700,6 +700,47 @@ pub fn slack_error_code(raw: &str) -> String {
     }
 }
 
+/// What a link posted to Slack points at.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PostLink {
+    /// `{public_url}/s/{id}#{key}`
+    Secret(String),
+    /// `{public_url}/r/{id}#{fingerprint}`
+    Request(String),
+}
+
+/// Accepts only `{public_url}/s/{id}` and `{public_url}/r/{id}`, with an optional `#fragment`.
+/// Any other origin, path, query or id shape is rejected, so the server never relays arbitrary links.
+/// The fragment is never read, logged or returned.
+pub fn parse_post_link(link: &str, public_url: &str) -> Result<PostLink> {
+    let bad = || ApiError::BadRequest("invalid_link", "not a Quantum Share link".into());
+    let (base, fragment) = link.split_once('#').unwrap_or((link, ""));
+    if fragment.len() > 512 || link.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(bad());
+    }
+    let rest = base
+        .strip_prefix(public_url.trim_end_matches('/'))
+        .ok_or_else(bad)?;
+    let (kind, id) = rest
+        .strip_prefix("/s/")
+        .map(|id| (true, id))
+        .or_else(|| rest.strip_prefix("/r/").map(|id| (false, id)))
+        .ok_or_else(bad)?;
+    let id_ok = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !id_ok {
+        return Err(bad());
+    }
+    Ok(if kind {
+        PostLink::Secret(id.to_string())
+    } else {
+        PostLink::Request(id.to_string())
+    })
+}
+
 /// Shared logic for posting to Slack - returns verified context for caller to complete
 ///
 /// SECURITY: This function never logs the token, link, or any URL parts including fragments.
@@ -710,10 +751,12 @@ pub async fn post_to_slack_shared<B: Backend + SlackBackend>(
     state: SlackState<B>,
     payload: PostToSlackRequest,
 ) -> Result<VerifiedSlackContext> {
-    // Verify and consume context token (single-use)
     let context = verify_context_token(&state.config, &payload.token)?;
 
-    // Check if already used and mark as used (atomic single-use check)
+    // Check the link's shape before spending the token, so a malformed link can be retried.
+    let link = parse_post_link(&payload.link, &state.public_url)?;
+
+    // Mark the token used (atomic single-use check)
     if !state
         .backend
         .mark_context_token_used(&context.nonce)
@@ -725,28 +768,30 @@ pub async fn post_to_slack_shared<B: Backend + SlackBackend>(
         ));
     }
 
-    // Extract secret ID from link (defence in depth: verify requires_human_check is set)
-    // Link format: https://host/s/{id}#{key}
-    let secret_id = payload
-        .link
-        .split("/s/")
-        .nth(1)
-        .and_then(|s| s.split('#').next())
-        .ok_or_else(|| ApiError::BadRequest("invalid_link", "malformed secret link".into()))?;
-
-    // Verify the secret has requires_human_check
-    let meta = state
-        .backend
-        .secret_metadata(secret_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    if !meta.requires_human_check {
-        return Err(ApiError::Forbidden(
-            "requires_human_check_missing",
-            "this secret was not created with slack_post_intended and cannot be posted to Slack"
-                .into(),
-        ));
+    match link {
+        // Defence in depth: only secrets made for Slack (requires_human_check) may be posted.
+        PostLink::Secret(secret_id) => {
+            let meta = state
+                .backend
+                .secret_metadata(&secret_id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            if !meta.requires_human_check {
+                return Err(ApiError::Forbidden(
+                    "requires_human_check_missing",
+                    "this secret was not created with slack_post_intended and cannot be posted to Slack"
+                        .into(),
+                ));
+            }
+        }
+        // A request link carries only a public fingerprint. It just has to point at a real request.
+        PostLink::Request(request_id) => {
+            state
+                .backend
+                .get_request(&request_id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+        }
     }
 
     // Get workspace install. None means the app was added without our OAuth, or uninstalled.

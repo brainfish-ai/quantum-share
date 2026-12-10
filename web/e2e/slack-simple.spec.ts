@@ -105,6 +105,23 @@ test.describe('Simple /qshare', () => {
     expect(posted.text).toMatch(/\/s\/[^#]+#.+/);
   });
 
+  test('Send via Slack on the Request page posts the request link', async ({ page, request }) => {
+    const team = newTeam();
+    await install(request, team);
+    const reply = await qshare(request, team, `D${team}`);
+    const u = new URL(openUrl(reply));
+    await page.goto(`/request?${u.searchParams}`);
+    await page.getByRole('button', { name: 'Create request link' }).click();
+    await expect(page.getByRole('heading', { name: 'Your request link is ready' })).toBeVisible();
+    await page.getByRole('button', { name: 'Send via Slack' }).click();
+    await expect(page.getByText('Sent via Slack')).toBeVisible({ timeout: 10_000 });
+    await expect
+      .poll(async () => ((await (await fetch(`${MOCK}/test/messages`)).json()) as any[]).filter((m) => m.channel === `response:${team}`))
+      .toHaveLength(1);
+    const [posted] = ((await (await fetch(`${MOCK}/test/messages`)).json()) as any[]).filter((m) => m.channel === `response:${team}`);
+    expect(posted.text).toMatch(/\/r\/[A-Za-z0-9_-]+#[a-z2-7]{32}$/);
+  });
+
   test('not installed: the share page says how to fix it', async ({ page, request }) => {
     const team = newTeam();
     await install(request, team);

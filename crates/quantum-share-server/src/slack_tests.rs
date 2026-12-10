@@ -543,9 +543,27 @@ mod tests {
 
         async fn get_request(
             &self,
-            _id: &str,
+            id: &str,
         ) -> crate::backend::Result<Option<crate::backend::RequestRecord>> {
-            Ok(None)
+            // Only ids starting with "req" exist, so tests can tell a real request from a made-up one.
+            if !id.starts_with("req") {
+                return Ok(None);
+            }
+            Ok(Some(crate::backend::RequestRecord {
+                stored: crate::model::StoredRequest {
+                    request: quantum_share_core::types::RecipientRequest {
+                        request_id: id.to_string(),
+                        public_key: "pk".to_string(),
+                        created_at: 1700000000,
+                        expires_at: 9999999999,
+                    },
+                    v: 2,
+                    token: None,
+                    collect_token_hash: None,
+                    reply_token_hash: None,
+                },
+                reply: None,
+            }))
         }
 
         async fn put_reply(
@@ -728,7 +746,7 @@ mod tests {
         // Step 2: Post with the same token (should succeed and consume it)
         let post_req = PostToSlackRequest {
             token: token.clone(),
-            link: "https://example.com/s/abc123#key".to_string(),
+            link: "https://test.example.com/s/abc123#key".to_string(),
         };
         let post_result = post_to_slack_shared(state.clone(), post_req).await;
         assert!(post_result.is_ok(), "First post should succeed");
@@ -736,7 +754,7 @@ mod tests {
         // Step 3: Try to post again with the same token (should fail - token already used)
         let post_req2 = PostToSlackRequest {
             token,
-            link: "https://example.com/s/xyz789#key2".to_string(),
+            link: "https://test.example.com/s/xyz789#key2".to_string(),
         };
         let post_result2 = post_to_slack_shared(state, post_req2).await;
         assert!(
@@ -784,7 +802,7 @@ mod tests {
         // First post should succeed
         let post_req = PostToSlackRequest {
             token: token.clone(),
-            link: "https://example.com/s/abc#key".to_string(),
+            link: "https://test.example.com/s/abc#key".to_string(),
         };
         let result1 = post_to_slack_shared(state.clone(), post_req).await;
         assert!(result1.is_ok(), "First post should succeed");
@@ -792,7 +810,7 @@ mod tests {
         // Second post with same token should fail
         let post_req2 = PostToSlackRequest {
             token,
-            link: "https://example.com/s/xyz#key".to_string(),
+            link: "https://test.example.com/s/xyz#key".to_string(),
         };
         let result2 = post_to_slack_shared(state, post_req2).await;
         assert!(result2.is_err(), "Second post should fail");
@@ -951,7 +969,7 @@ mod tests {
 
         let post_req = PostToSlackRequest {
             token,
-            link: "https://example.com/s/abc#key".to_string(),
+            link: "https://test.example.com/s/abc#key".to_string(),
         };
         let result = post_to_slack_shared(state, post_req).await;
         assert!(
@@ -998,7 +1016,7 @@ mod tests {
 
         let post_req = PostToSlackRequest {
             token,
-            link: format!("https://example.com/s/{}#key", secret_id),
+            link: format!("https://test.example.com/s/{}#key", secret_id),
         };
 
         let result = post_to_slack_shared(state, post_req).await;
@@ -1269,6 +1287,111 @@ mod tests {
             matches!(err, ApiError::Conflict(code, _) if code == "workspace_reinstall_needed"),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn post_links_are_strict() {
+        use crate::slack_routes::{parse_post_link, PostLink};
+        let base = "https://share.example.com";
+        assert_eq!(
+            parse_post_link("https://share.example.com/s/abc_-9#key", base).unwrap(),
+            PostLink::Secret("abc_-9".into())
+        );
+        assert_eq!(
+            parse_post_link("https://share.example.com/r/req1#Zm9v", base).unwrap(),
+            PostLink::Request("req1".into())
+        );
+        // A trailing slash on the configured origin makes no difference.
+        assert!(parse_post_link(
+            "https://share.example.com/r/req1#x",
+            "https://share.example.com/"
+        )
+        .is_ok());
+        for bad in [
+            "https://evil.example.net/r/req1#x",         // other origin
+            "https://share.example.com.evil.net/r/req1", // origin prefix trick
+            "https://share.example.com@evil.net/r/req1", // userinfo trick
+            "http://share.example.com/r/req1",           // wrong scheme
+            "https://share.example.com/requests/req1",   // other path
+            "https://share.example.com/x/s/req1",        // nested path
+            "https://share.example.com/r/",              // no id
+            "https://share.example.com/r/a/b",           // extra segment
+            "https://share.example.com/r/a?x=1#k",       // query
+            "https://share.example.com/r/a b#k",         // whitespace
+            "https://share.example.com/s/..%2f#k",       // odd id
+            "javascript:alert(1)",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    parse_post_link(bad, base),
+                    Err(crate::error::ApiError::BadRequest("invalid_link", _))
+                ),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn request_links_can_be_posted_but_only_real_ones() {
+        use crate::error::ApiError;
+        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest};
+        let config = test_config();
+        let backend = TestBackendWithTokens::new();
+        installed(&backend, &config, "T1").await;
+        let st = state(backend, &config);
+        let post = |link: &str| {
+            let token = create_context_token(&config, "T1", "U1", Some("C1".into())).unwrap();
+            post_to_slack_shared(
+                st.clone(),
+                PostToSlackRequest {
+                    token,
+                    link: link.to_string(),
+                },
+            )
+        };
+        let ctx = post("https://share.example.com/r/req1#fingerprint")
+            .await
+            .unwrap();
+        assert_eq!(ctx.link, "https://share.example.com/r/req1#fingerprint");
+
+        let err = post("https://share.example.com/r/nope#f")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::NotFound), "{err:?}");
+        let err = post("https://evil.example.net/r/req1#f").await.unwrap_err();
+        assert!(
+            matches!(err, ApiError::BadRequest("invalid_link", _)),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_link_does_not_spend_the_token() {
+        use crate::slack_routes::{post_to_slack_shared, PostToSlackRequest};
+        let config = test_config();
+        let backend = TestBackendWithTokens::new();
+        installed(&backend, &config, "T1").await;
+        let st = state(backend, &config);
+        let token = create_context_token(&config, "T1", "U1", Some("C1".into())).unwrap();
+        let bad = post_to_slack_shared(
+            st.clone(),
+            PostToSlackRequest {
+                token: token.clone(),
+                link: "https://evil.example.net/r/req1#f".into(),
+            },
+        )
+        .await;
+        assert!(bad.is_err());
+        let ok = post_to_slack_shared(
+            st,
+            PostToSlackRequest {
+                token,
+                link: "https://share.example.com/r/req1#f".into(),
+            },
+        )
+        .await;
+        assert!(ok.is_ok(), "{ok:?}");
     }
 
     #[test]
