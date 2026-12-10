@@ -21,8 +21,10 @@ const TIMEOUT_MS = 30_000;
 /**
  * Cloudflare Turnstile, when the server turns it on. `headers()` waits for a token if the
  * check is still running. Tokens work once, so call `reset` after each request.
+ * 
+ * Uses invisible mode by default, or managed (interactive) mode when `forceInteractive` is true.
  */
-export function useHumanCheck(siteKey: string | null | undefined) {
+export function useHumanCheck(siteKey: string | null | undefined, forceInteractive = false) {
   const box = useRef<HTMLDivElement>(null);
   const widget = useRef<string | undefined>(undefined);
   const token = useRef<string | null>(null);
@@ -45,7 +47,7 @@ export function useHumanCheck(siteKey: string | null | undefined) {
         if (!live || !box.current) return;
         widget.current = t.render(box.current, {
           sitekey: siteKey,
-          appearance: 'interaction-only',
+          appearance: forceInteractive ? 'always' : 'interaction-only',
           callback: settle,
           'expired-callback': () => settle(null),
           'error-callback': fail,
@@ -57,7 +59,7 @@ export function useHumanCheck(siteKey: string | null | undefined) {
       if (widget.current) window.turnstile?.remove(widget.current);
       widget.current = undefined;
     };
-  }, [siteKey]);
+  }, [siteKey, forceInteractive]);
 
   async function headers(): Promise<Record<string, string>> {
     if (!siteKey) return {};
