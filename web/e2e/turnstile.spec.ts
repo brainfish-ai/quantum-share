@@ -61,17 +61,15 @@ test.describe('Turnstile @desktop-only', () => {
       data: { ...secret.body, slack_post_intended: true },
       headers: { 'cf-turnstile-response': 'mock-token-for-create' },
     });
-    expect(createRes.ok(), `create failed: ${createRes.status()} ${await createRes.text()}`).toBeTruthy();
-    const createData = await createRes.json();
-    expect(createData.id).toBeTruthy();
-    const secretId = createData.id;
+    expect(createRes.ok()).toBeTruthy();
+    const { id } = await createRes.json();
     
     // Verify the secret's status has requires_human_check: true
-    const statusRes = await request.get(`/api/secrets/${secretId}/status`);
-    if (!statusRes.ok()) {
-      const errorText = await statusRes.text();
-      throw new Error(`status request failed: ${statusRes.status()} ${errorText}`);
-    }
+    // The status endpoint requires the retrieval token (same as opening)
+    const statusRes = await request.get(`/api/secrets/${id}/status`, {
+      headers: secret.headers,
+    });
+    expect(statusRes.ok()).toBeTruthy();
     const status = await statusRes.json();
     expect(status.requires_human_check).toBe(true);
   });
