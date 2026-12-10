@@ -507,6 +507,7 @@ mod request_flow_tests {
         // Store a reply
         let reply = ReplyInfo {
             has_passphrase: false,
+            requires_human_check: false,
         };
         let body = Bytes::from(vec![1, 2, 3, 4]);
         let result = backend.put_reply(request_id, reply, body).await.unwrap();

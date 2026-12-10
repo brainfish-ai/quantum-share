@@ -119,9 +119,8 @@ fn slack_config_from_env(env: &Env) -> worker::Result<SlackConfig> {
         token_encryption_key: get("SLACK_TOKEN_ENCRYPTION_KEY")?,
         api_base_url: env
             .var("SLACK_API_BASE_URL")
-            .ok()
-            .and_then(|v| v.to_string().ok())
-            .unwrap_or_else(|| "https://slack.com/api".to_string()),
+            .map(|v| v.to_string())
+            .unwrap_or_else(|_| "https://slack.com/api".to_string()),
     })
 }
 
