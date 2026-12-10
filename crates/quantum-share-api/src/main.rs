@@ -59,6 +59,9 @@ fn reply_key(id: &str) -> String {
 fn reply_info_key(id: &str) -> String {
     format!("request:{id}:reply_info")
 }
+fn slack_flow_key(request_id: &str) -> String {
+    format!("slack:flow:{request_id}")
+}
 
 fn storage(e: fred::error::Error) -> ApiError {
     ApiError::storage(e)
@@ -254,6 +257,132 @@ impl Backend for RedisBackend {
         let status = res.status().as_u16();
         let body = res.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
         Ok(OutboundResponse { status, body })
+    }
+
+    async fn put_slack_request_flow(
+        &self,
+        flow: &quantum_share_core::types::SlackRequestFlow,
+    ) -> Result<()> {
+        let ttl = flow.expires_at - now();
+        if !self
+            .set_new(
+                slack_flow_key(&flow.request_id),
+                serde_json::to_string(flow)?,
+                ttl,
+            )
+            .await?
+        {
+            return Err(quantum_share_server::id_taken());
+        }
+        Ok(())
+    }
+
+    async fn get_slack_request_flow(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<quantum_share_core::types::SlackRequestFlow>> {
+        let json: Option<String> = self
+            .redis
+            .get(slack_flow_key(request_id))
+            .await
+            .map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn update_slack_request_flow_state(
+        &self,
+        request_id: &str,
+        expected_state: quantum_share_core::types::SlackRequestState,
+        new_state: quantum_share_core::types::SlackRequestState,
+        dm_channel: Option<String>,
+        dm_ts: Option<String>,
+    ) -> Result<bool> {
+        let Some(mut flow) = self.get_slack_request_flow(request_id).await? else {
+            return Ok(false);
+        };
+        if flow.state != expected_state {
+            return Ok(false);
+        }
+        flow.state = new_state;
+        if let Some(channel) = dm_channel {
+            if flow.state == quantum_share_core::types::SlackRequestState::RecipientReady {
+                flow.sender_dm_channel = Some(channel);
+                flow.sender_dm_ts = dm_ts;
+            } else {
+                flow.recipient_dm_channel = Some(channel);
+                flow.recipient_dm_ts = dm_ts;
+            }
+        }
+        let ttl = flow.expires_at - now();
+        self.redis
+            .set(
+                slack_flow_key(request_id),
+                serde_json::to_string(&flow)?,
+                Some(fred::types::Expiration::EX(ttl)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(true)
+    }
+
+    async fn mark_slack_request_flow_nudged(&self, request_id: &str) -> Result<()> {
+        let Some(mut flow) = self.get_slack_request_flow(request_id).await? else {
+            return Ok(());
+        };
+        flow.nudged = true;
+        let ttl = flow.expires_at - now();
+        self.redis
+            .set(
+                slack_flow_key(request_id),
+                serde_json::to_string(&flow)?,
+                Some(fred::types::Expiration::EX(ttl)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn find_slack_flows_needing_nudge(
+        &self,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<quantum_share_core::types::SlackRequestFlow>> {
+        // Redis doesn't have native secondary index queries, so we scan keys
+        // In production, this would be better with a proper index (e.g., via Redis Search)
+        // For now, we scan slack:flow:* keys and filter in memory
+        let mut scan: fred::types::Scanner = self
+            .redis
+            .scan("slack:flow:*", Some(100), None)
+            .map_err(storage)?;
+        let mut flows = Vec::new();
+        while let Some(batch) = scan.next().await {
+            let keys: Vec<String> = batch.results().map_err(storage)?;
+            if keys.is_empty() {
+                continue;
+            }
+            let jsons: Vec<Option<String>> =
+                self.redis.mget(keys).await.map_err(storage)?;
+            for json in jsons.into_iter().flatten() {
+                if let Ok(flow) = serde_json::from_str::<quantum_share_core::types::SlackRequestFlow>(&json) {
+                    if !flow.nudged
+                        && flow.nudge_due_at.is_some()
+                        && flow.nudge_due_at.unwrap() <= now
+                        && (flow.state == quantum_share_core::types::SlackRequestState::Created
+                            || flow.state == quantum_share_core::types::SlackRequestState::SecretReady)
+                    {
+                        flows.push(flow);
+                        if flows.len() >= limit {
+                            return Ok(flows);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(flows)
     }
 }
 

@@ -15,6 +15,7 @@ struct Memory {
     requests: HashMap<String, (StoredRequest, Option<String>, Option<StoredReplyBody>)>,
     limits: HashMap<String, u32>,
     outbound: Vec<OutboundRequest>,
+    slack_flows: HashMap<String, quantum_share_core::types::SlackRequestFlow>,
 }
 
 #[derive(Clone, Default)]
@@ -155,6 +156,89 @@ impl Backend for MemoryBackend {
             status: 200,
             body: serde_json::to_vec(&body).unwrap(),
         })
+    }
+
+    async fn put_slack_request_flow(
+        &self,
+        flow: &quantum_share_core::types::SlackRequestFlow,
+    ) -> Result<()> {
+        let mut m = self.inner.lock().unwrap();
+        if m.slack_flows.contains_key(&flow.request_id) {
+            return Err(id_taken());
+        }
+        m.slack_flows.insert(flow.request_id.clone(), flow.clone());
+        Ok(())
+    }
+
+    async fn get_slack_request_flow(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<quantum_share_core::types::SlackRequestFlow>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .slack_flows
+            .get(request_id)
+            .cloned())
+    }
+
+    async fn update_slack_request_flow_state(
+        &self,
+        request_id: &str,
+        expected_state: quantum_share_core::types::SlackRequestState,
+        new_state: quantum_share_core::types::SlackRequestState,
+        dm_channel: Option<String>,
+        dm_ts: Option<String>,
+    ) -> Result<bool> {
+        let mut m = self.inner.lock().unwrap();
+        let Some(flow) = m.slack_flows.get_mut(request_id) else {
+            return Ok(false);
+        };
+        if flow.state != expected_state {
+            return Ok(false);
+        }
+        flow.state = new_state;
+        if let Some(channel) = dm_channel {
+            if flow.state == quantum_share_core::types::SlackRequestState::RecipientReady {
+                flow.sender_dm_channel = Some(channel);
+                flow.sender_dm_ts = dm_ts;
+            } else {
+                flow.recipient_dm_channel = Some(channel);
+                flow.recipient_dm_ts = dm_ts;
+            }
+        }
+        Ok(true)
+    }
+
+    async fn mark_slack_request_flow_nudged(&self, request_id: &str) -> Result<()> {
+        let mut m = self.inner.lock().unwrap();
+        if let Some(flow) = m.slack_flows.get_mut(request_id) {
+            flow.nudged = true;
+        }
+        Ok(())
+    }
+
+    async fn find_slack_flows_needing_nudge(
+        &self,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<quantum_share_core::types::SlackRequestFlow>> {
+        let m = self.inner.lock().unwrap();
+        let flows: Vec<_> = m
+            .slack_flows
+            .values()
+            .filter(|f| {
+                !f.nudged
+                    && f.nudge_due_at.is_some()
+                    && f.nudge_due_at.unwrap() <= now
+                    && (f.state == quantum_share_core::types::SlackRequestState::Created
+                        || f.state == quantum_share_core::types::SlackRequestState::SecretReady)
+            })
+            .take(limit)
+            .cloned()
+            .collect();
+        Ok(flows)
     }
 }
 
