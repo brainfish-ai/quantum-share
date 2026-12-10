@@ -130,4 +130,20 @@ export const api = {
 
   revoke: (id: string, token: string) =>
     request<null>(`/api/requests/${enc(id)}`, { method: 'DELETE', headers: bearer(token) }),
+
+  /** Slack request flow: submit public key for recipient (RecipientReady) */
+  submitSlackPublicKey: (requestId: string, publicKey: string) =>
+    post<null>('/slack/request/submit_key', { request_id: requestId, public_key: publicKey }),
+
+  /** Slack request flow: get request metadata */
+  getSlackRequest: (requestId: string) =>
+    request<{ request_id: string; public_key?: string; state: string }>(`/slack/request/${enc(requestId)}`),
+
+  /** Slack request flow: submit encrypted secret (SecretReady) */
+  submitSlackSecret: (requestId: string, encryptedData: unknown, isFile: boolean) =>
+    post<null>('/slack/request/submit_secret', { request_id: requestId, encrypted_data: encryptedData, is_file: isFile }),
+
+  /** Slack request flow: retrieve encrypted secret for opening */
+  retrieveSlackSecret: (requestId: string) =>
+    request<{ encrypted_data: unknown; is_file: boolean }>(`/slack/request/${enc(requestId)}/secret`),
 };

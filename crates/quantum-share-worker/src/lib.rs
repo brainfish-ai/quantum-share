@@ -239,9 +239,26 @@ async fn fetch(
                 .route("/slack/command", post(slack_routes::slash_command))
                 .route("/slack/events", post(slack_routes::events))
                 .route("/slack/verify", post(slack_routes::verify_token))
-                .route("/request/receive", get(slack_routes::receive_request))
-                .route("/request/compose", get(slack_routes::compose_request))
-                .route("/request/open", get(slack_routes::open_request))
+                .route("/slack/post", post(slack_routes::post_to_slack))
+                .route("/slack/request/receive", get(slack_routes::receive_request))
+                .route("/slack/request/compose", get(slack_routes::compose_request))
+                .route("/slack/request/open", get(slack_routes::open_request))
+                .route(
+                    "/api/slack/request/submit_key",
+                    post(slack_routes::submit_public_key),
+                )
+                .route(
+                    "/api/slack/request/:id",
+                    get(slack_routes::get_request_metadata),
+                )
+                .route(
+                    "/api/slack/request/submit_secret",
+                    post(slack_routes::submit_secret),
+                )
+                .route(
+                    "/api/slack/request/:id/secret",
+                    get(slack_routes::get_secret),
+                )
                 .with_state(state)
         } else {
             router(backend, config.clone())
