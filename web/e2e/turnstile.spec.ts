@@ -50,4 +50,33 @@ test.describe('Turnstile @desktop-only', () => {
     // Either opens (200) or refuses because Turnstile not configured (403)
     expect([200, 403]).toContain(openWithTokenRes.status());
   });
+
+  test('Creating secret with Slack context sets requires_human_check', async ({ page, request }) => {
+    // This test drives the REAL compose UI from /?slack_context=<token>
+    // The slack_context token doesn't need to be valid (server verifies it only on post)
+    // We just need to verify that the presence of slack_context causes slack_post_intended to be sent
+    
+    await page.goto('/?slack_context=mock-token-for-test');
+    
+    // Fill in a secret
+    await page.locator('textarea').first().fill('Test secret for Slack context E2E');
+    
+    // Create the secret
+    await page.click('button[type="submit"]');
+    
+    // Wait for the result screen
+    await page.waitForSelector('[data-testid="secret-link"]', { timeout: 10000 });
+    
+    // Extract the secret ID from the link
+    const linkText = await page.locator('[data-testid="secret-link"]').first().inputValue();
+    const match = linkText.match(/\/s\/([^#]+)#/);
+    expect(match).toBeTruthy();
+    const secretId = match![1];
+    
+    // Verify the secret's status has requires_human_check: true
+    const statusRes = await request.get(`/api/secrets/${secretId}/status`);
+    expect(statusRes.ok()).toBeTruthy();
+    const status = await statusRes.json();
+    expect(status.requires_human_check).toBe(true);
+  });
 });
