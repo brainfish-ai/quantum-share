@@ -233,7 +233,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                                 continue;
                             }
                         };
-                        let open_url = format!("{}/request/open?token={}", public_url, open_token);
+                        let open_url = format!("{}/slack/request/open?token={}", public_url, open_token);
 
                         send_nudge(
                             &bot_token,

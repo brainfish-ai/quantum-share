@@ -606,7 +606,28 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
     };
     verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
 
-    let id = generate_id()?;
+    // Slack hook: check for slack token FIRST to use its request_id if present
+    let (id, slack_flow_token) = if let (Some(slack_cfg), Some(token_str)) = (
+        &st.slack_config,
+        headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
+    ) {
+        match slack::verify_request_flow_token(slack_cfg, token_str) {
+            Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Receive => {
+                // Use the token's request_id (from pre-created flow)
+                (flow_token.request_id.clone(), Some(flow_token))
+            }
+            Ok(_) => {
+                return Err(ApiError::Forbidden(
+                    "wrong_purpose",
+                    "this token is not for receiving".into(),
+                ))
+            }
+            Err(_) => (generate_id()?, None),
+        }
+    } else {
+        (generate_id()?, None)
+    };
+
     let created_at = st.backend.now();
     let stored = StoredRequest {
         request: RecipientRequest {
@@ -623,107 +644,87 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
     st.backend.put_request(&stored, notify_email).await?;
     debug!(ttl, "created request");
 
-    // Slack hook: if x-slack-token header is present, verify and consume it
-    if let (Some(slack_cfg), Some(token_str)) = (
-        &st.slack_config,
-        headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
-    ) {
-        match slack::verify_request_flow_token(slack_cfg, token_str) {
-            Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Receive => {
-                // Consume token atomically (24 hour TTL)
-                if st
-                    .backend
-                    .consume_request_flow_token(&flow_token.nonce, 86_400)
-                    .await?
-                {
-                    // Verify request_id matches
-                    if flow_token.request_id == id {
-                        // Update flow state: Created -> RecipientReady
-                        let updated = st
+    // Consume slack token and update flow state if present
+    if let Some(flow_token) = slack_flow_token {
+        if let Some(slack_cfg) = &st.slack_config {
+            // Consume token atomically (24 hour TTL)
+            if !st
+                .backend
+                .consume_request_flow_token(&flow_token.nonce, 86_400)
+                .await?
+            {
+                // Token already consumed
+                return Err(ApiError::Forbidden(
+                    "token_used",
+                    "this Slack token has already been used".into(),
+                ));
+            }
+
+            // Update flow state: Created -> RecipientReady
+            let updated = st
+                .backend
+                .update_slack_request_flow_state(
+                    &id,
+                    quantum_share_core::types::SlackRequestState::Created,
+                    quantum_share_core::types::SlackRequestState::RecipientReady,
+                    None,
+                    None,
+                )
+                .await?;
+
+            if updated {
+                // Send DM to sender (non-wasm only)
+                #[cfg(not(target_arch = "wasm32"))]
+                if let (Ok(Some(flow)), Ok(Some(install))) = (
+                    st.backend.get_slack_request_flow(&id).await,
+                    st.backend.get_workspace_install(&flow_token.team_id).await,
+                ) {
+                    // 24 hour token expiry (or flow expiry, whichever is shorter)
+                    let token_ttl = std::cmp::min(86_400, flow.expires_at - st.backend.now());
+                    let compose_token = slack::sign_request_flow_token(
+                        slack_cfg,
+                        &id,
+                        &flow_token.team_id,
+                        &flow.sender_slack_user_id,
+                        slack::RequestTokenPurpose::Compose,
+                        token_ttl,
+                    )?;
+                    let compose_url = format!(
+                        "{}/slack/request/compose?token={}",
+                        st.config.public_url.as_deref().unwrap_or(""),
+                        compose_token
+                    );
+                    let bot_token = slack::decrypt_token(
+                        &install.encrypted_bot_token,
+                        &flow.team_id,
+                        &slack_cfg.token_encryption_key,
+                    )?;
+                    if let Ok((ch, ts)) = slack_routes::send_slack_dm(
+                        &bot_token,
+                        &flow.sender_slack_user_id,
+                        &format!(
+                            "<@{}> is ready to receive your secret",
+                            flow.recipient_slack_user_id
+                        ),
+                        "Send secret",
+                        &compose_url,
+                    )
+                    .await
+                    {
+                        // Update flow with sender DM info
+                        let _ = st
                             .backend
                             .update_slack_request_flow_state(
                                 &id,
-                                quantum_share_core::types::SlackRequestState::Created,
                                 quantum_share_core::types::SlackRequestState::RecipientReady,
-                                None,
-                                None,
+                                quantum_share_core::types::SlackRequestState::RecipientReady,
+                                Some(ch),
+                                Some(ts),
                             )
-                            .await?;
-
-                        if updated {
-                            // Send DM to sender (non-wasm only)
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if let (Ok(Some(flow)), Ok(Some(install))) = (
-                                st.backend.get_slack_request_flow(&id).await,
-                                st.backend.get_workspace_install(&flow_token.team_id).await,
-                            ) {
-                                let compose_token = slack::sign_request_flow_token(
-                                    slack_cfg,
-                                    &id,
-                                    &flow_token.team_id,
-                                    &flow.sender_slack_user_id,
-                                    slack::RequestTokenPurpose::Compose,
-                                    300,
-                                )?;
-                                let compose_url = format!(
-                                    "{}/slack/request/compose?token={}",
-                                    st.config.public_url.as_deref().unwrap_or(""),
-                                    compose_token
-                                );
-                                let bot_token = slack::decrypt_token(
-                                    &install.encrypted_bot_token,
-                                    &flow.team_id,
-                                    &slack_cfg.token_encryption_key,
-                                )?;
-                                if let Ok((ch, ts)) = slack_routes::send_slack_dm(
-                                    &bot_token,
-                                    &flow.sender_slack_user_id,
-                                    &format!(
-                                        "<@{}> is ready to receive your secret",
-                                        flow.recipient_slack_user_id
-                                    ),
-                                    "Send secret",
-                                    &compose_url,
-                                )
-                                .await
-                                {
-                                    // Update flow with sender DM info
-                                    let _ = st
-                                        .backend
-                                        .update_slack_request_flow_state(
-                                            &id,
-                                            quantum_share_core::types::SlackRequestState::RecipientReady,
-                                            quantum_share_core::types::SlackRequestState::RecipientReady,
-                                            Some(ch),
-                                            Some(ts),
-                                        )
-                                        .await;
-                                }
-                            }
-                        }
-                    } else {
-                        // request_id mismatch is a security violation
-                        return Err(ApiError::Forbidden(
-                            "token_mismatch",
-                            "token does not match request".into(),
-                        ));
+                            .await;
                     }
-                } else {
-                    // Token already consumed
-                    return Err(ApiError::Forbidden(
-                        "token_used",
-                        "this Slack token has already been used".into(),
-                    ));
                 }
             }
-            Ok(_) => {
-                // Wrong purpose
-                return Err(ApiError::Forbidden(
-                    "wrong_token_purpose",
-                    "this token cannot be used for creating a request".into(),
-                ));
-            }
-            Err(e) => return Err(e),
         }
     }
 
@@ -784,6 +785,47 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
     if pqc.v != FORMAT_V2 || pqc.kem_ciphertext.is_none() {
         return Err(outdated_client());
     }
+
+    // Slack hook: verify and consume token FIRST (fail closed) before storing reply
+    let slack_flow_token = if let (Some(slack_cfg), Some(token_str)) = (
+        &st.slack_config,
+        headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
+    ) {
+        match slack::verify_request_flow_token(slack_cfg, token_str) {
+            Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Compose => {
+                // Verify request_id matches BEFORE consuming
+                if flow_token.request_id != id {
+                    return Err(ApiError::Forbidden(
+                        "token_mismatch",
+                        "token does not match request".into(),
+                    ));
+                }
+                // Consume token atomically
+                if !st
+                    .backend
+                    .consume_request_flow_token(&flow_token.nonce, 86_400)
+                    .await?
+                {
+                    // Token already consumed - return 403, not 409
+                    return Err(ApiError::Forbidden(
+                        "token_used",
+                        "this Slack token has already been used".into(),
+                    ));
+                }
+                Some(flow_token)
+            }
+            Ok(_) => {
+                return Err(ApiError::Forbidden(
+                    "wrong_token_purpose",
+                    "this token cannot be used for replying to a request".into(),
+                ))
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
+
     let info = ReplyInfo {
         has_passphrase: pqc.salt.is_some(),
     };
@@ -810,94 +852,62 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                 }
             }
 
-            // Slack hook: if x-slack-token header is present, verify and consume it
-            if let (Some(slack_cfg), Some(token_str)) = (
-                &st.slack_config,
-                headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
-            ) {
-                match slack::verify_request_flow_token(slack_cfg, token_str) {
-                    Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Compose => {
-                        // Consume token atomically
-                        if st
-                            .backend
-                            .consume_request_flow_token(&flow_token.nonce, 86_400)
-                            .await?
-                        {
-                            // Verify request_id matches
-                            if flow_token.request_id == id {
-                                // Update flow state: RecipientReady -> SecretReady
-                                let updated = st
-                                    .backend
-                                    .update_slack_request_flow_state(
-                                        &id,
-                                        quantum_share_core::types::SlackRequestState::RecipientReady,
-                                        quantum_share_core::types::SlackRequestState::SecretReady,
-                                        None,
-                                        None,
-                                    )
-                                    .await?;
+            // Update Slack flow state if token was consumed
+            if let Some(flow_token) = slack_flow_token {
+                if let Some(slack_cfg) = &st.slack_config {
+                    // Update flow state: RecipientReady -> SecretReady
+                    let updated = st
+                        .backend
+                        .update_slack_request_flow_state(
+                            &id,
+                            quantum_share_core::types::SlackRequestState::RecipientReady,
+                            quantum_share_core::types::SlackRequestState::SecretReady,
+                            None,
+                            None,
+                        )
+                        .await?;
 
-                                if updated {
-                                    // Send DM to recipient (non-wasm only)
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    if let (Ok(Some(flow)), Ok(Some(install))) = (
-                                        st.backend.get_slack_request_flow(&id).await,
-                                        st.backend.get_workspace_install(&flow_token.team_id).await,
-                                    ) {
-                                        let open_token = slack::sign_request_flow_token(
-                                            slack_cfg,
-                                            &id,
-                                            &flow_token.team_id,
-                                            &flow.recipient_slack_user_id,
-                                            slack::RequestTokenPurpose::Open,
-                                            300,
-                                        )?;
-                                        let open_url = format!(
-                                            "{}/slack/request/open?token={}",
-                                            st.config.public_url.as_deref().unwrap_or(""),
-                                            open_token
-                                        );
-                                        let bot_token = slack::decrypt_token(
-                                            &install.encrypted_bot_token,
-                                            &flow.team_id,
-                                            &slack_cfg.token_encryption_key,
-                                        )?;
-                                        let _ = slack_routes::send_slack_dm(
-                                            &bot_token,
-                                            &flow.recipient_slack_user_id,
-                                            &format!(
-                                                "<@{}> sent you a secret",
-                                                flow.sender_slack_user_id
-                                            ),
-                                            "Open secret",
-                                            &open_url,
-                                        )
-                                        .await;
-                                    }
-                                }
-                            } else {
-                                // request_id mismatch is a security violation
-                                return Err(ApiError::Forbidden(
-                                    "token_mismatch",
-                                    "token does not match request".into(),
-                                ));
-                            }
-                        } else {
-                            // Token already consumed
-                            return Err(ApiError::Forbidden(
-                                "token_used",
-                                "this Slack token has already been used".into(),
-                            ));
+                    if updated {
+                        // Send DM to recipient (non-wasm only)
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let (Ok(Some(flow)), Ok(Some(install))) = (
+                            st.backend.get_slack_request_flow(&id).await,
+                            st.backend.get_workspace_install(&flow_token.team_id).await,
+                        ) {
+                            // 24 hour token expiry (or flow expiry, whichever is shorter)
+                            let token_ttl =
+                                std::cmp::min(86_400, flow.expires_at - st.backend.now());
+                            let open_token = slack::sign_request_flow_token(
+                                slack_cfg,
+                                &id,
+                                &flow_token.team_id,
+                                &flow.recipient_slack_user_id,
+                                slack::RequestTokenPurpose::Open,
+                                token_ttl,
+                            )?;
+                            let open_url = format!(
+                                "{}/slack/request/open?token={}",
+                                st.config.public_url.as_deref().unwrap_or(""),
+                                open_token
+                            );
+                            let bot_token = slack::decrypt_token(
+                                &install.encrypted_bot_token,
+                                &flow.team_id,
+                                &slack_cfg.token_encryption_key,
+                            )?;
+                            let _ = slack_routes::send_slack_dm(
+                                &bot_token,
+                                &flow.recipient_slack_user_id,
+                                &format!(
+                                    "<@{}> sent you a secret",
+                                    flow.sender_slack_user_id
+                                ),
+                                "Open secret",
+                                &open_url,
+                            )
+                            .await;
                         }
                     }
-                    Ok(_) => {
-                        // Wrong purpose
-                        return Err(ApiError::Forbidden(
-                            "wrong_token_purpose",
-                            "this token cannot be used for replying to a request".into(),
-                        ));
-                    }
-                    Err(e) => return Err(e),
                 }
             }
 
@@ -959,88 +969,94 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
 ) -> Result<Response> {
     let record = live_request(&st.backend, &id).await?;
     authorize(&record, &headers, Role::Owner)?;
+
+    // Slack hook: verify and consume token FIRST (fail closed) before collecting reply
+    let slack_flow_token = if let (Some(slack_cfg), Some(token_str)) = (
+        &st.slack_config,
+        headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
+    ) {
+        match slack::verify_request_flow_token(slack_cfg, token_str) {
+            Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Open => {
+                // Verify request_id matches BEFORE consuming
+                if flow_token.request_id != id {
+                    return Err(ApiError::Forbidden(
+                        "token_mismatch",
+                        "token does not match request".into(),
+                    ));
+                }
+                // Consume token atomically
+                if !st
+                    .backend
+                    .consume_request_flow_token(&flow_token.nonce, 86_400)
+                    .await?
+                {
+                    // Token already consumed - return 403, not anything else
+                    return Err(ApiError::Forbidden(
+                        "token_used",
+                        "this Slack token has already been used".into(),
+                    ));
+                }
+                Some(flow_token)
+            }
+            Ok(_) => {
+                return Err(ApiError::Forbidden(
+                    "wrong_token_purpose",
+                    "this token cannot be used for collecting a reply".into(),
+                ))
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
+
     match st.backend.take_reply(&id).await? {
         TakeReply::Reply(body) => {
             debug!("request collected");
 
-            // Slack hook: if x-slack-token header is present, verify and consume it
-            if let (Some(slack_cfg), Some(token_str)) = (
-                &st.slack_config,
-                headers.get("x-slack-token").and_then(|v| v.to_str().ok()),
-            ) {
-                match slack::verify_request_flow_token(slack_cfg, token_str) {
-                    Ok(flow_token) if flow_token.purpose == slack::RequestTokenPurpose::Open => {
-                        // Consume token atomically
-                        if st
-                            .backend
-                            .consume_request_flow_token(&flow_token.nonce, 86_400)
-                            .await?
-                        {
-                            // Verify request_id matches
-                            if flow_token.request_id == id {
-                                // Update flow state: SecretReady -> Opened
-                                let updated = st
-                                    .backend
-                                    .update_slack_request_flow_state(
-                                        &id,
-                                        quantum_share_core::types::SlackRequestState::SecretReady,
-                                        quantum_share_core::types::SlackRequestState::Opened,
-                                        None,
-                                        None,
-                                    )
-                                    .await?;
+            // Update Slack flow state if token was consumed
+            if let Some(flow_token) = slack_flow_token {
+                if let Some(slack_cfg) = &st.slack_config {
+                    // Update flow state: SecretReady -> Opened
+                    let updated = st
+                        .backend
+                        .update_slack_request_flow_state(
+                            &id,
+                            quantum_share_core::types::SlackRequestState::SecretReady,
+                            quantum_share_core::types::SlackRequestState::Opened,
+                            None,
+                            None,
+                        )
+                        .await?;
 
-                                if updated {
-                                    // Send receipt DM to sender (non-wasm only)
-                                    #[cfg(not(target_arch = "wasm32"))]
-                                    if let (Ok(Some(flow)), Ok(Some(install))) = (
-                                        st.backend.get_slack_request_flow(&id).await,
-                                        st.backend.get_workspace_install(&flow_token.team_id).await,
-                                    ) {
-                                        let bot_token = slack::decrypt_token(
-                                            &install.encrypted_bot_token,
-                                            &flow.team_id,
-                                            &slack_cfg.token_encryption_key,
-                                        )?;
-                                        let _ = slack_routes::send_slack_dm(
-                                            &bot_token,
-                                            &flow.sender_slack_user_id,
-                                            &format!(
-                                                "<@{}> opened your secret",
-                                                flow.recipient_slack_user_id
-                                            ),
-                                            "View conversation",
-                                            &format!(
-                                                "{}/requests",
-                                                st.config.public_url.as_deref().unwrap_or("")
-                                            ),
-                                        )
-                                        .await;
-                                    }
-                                }
-                            } else {
-                                // request_id mismatch is a security violation
-                                return Err(ApiError::Forbidden(
-                                    "token_mismatch",
-                                    "token does not match request".into(),
-                                ));
-                            }
-                        } else {
-                            // Token already consumed
-                            return Err(ApiError::Forbidden(
-                                "token_used",
-                                "this Slack token has already been used".into(),
-                            ));
+                    if updated {
+                        // Send receipt DM to sender (non-wasm only)
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let (Ok(Some(flow)), Ok(Some(install))) = (
+                            st.backend.get_slack_request_flow(&id).await,
+                            st.backend.get_workspace_install(&flow_token.team_id).await,
+                        ) {
+                            let bot_token = slack::decrypt_token(
+                                &install.encrypted_bot_token,
+                                &flow.team_id,
+                                &slack_cfg.token_encryption_key,
+                            )?;
+                            let _ = slack_routes::send_slack_dm(
+                                &bot_token,
+                                &flow.sender_slack_user_id,
+                                &format!(
+                                    "<@{}> opened your secret",
+                                    flow.recipient_slack_user_id
+                                ),
+                                "View conversation",
+                                &format!(
+                                    "{}/requests",
+                                    st.config.public_url.as_deref().unwrap_or("")
+                                ),
+                            )
+                            .await;
                         }
                     }
-                    Ok(_) => {
-                        // Wrong purpose
-                        return Err(ApiError::Forbidden(
-                            "wrong_token_purpose",
-                            "this token cannot be used for collecting a reply".into(),
-                        ));
-                    }
-                    Err(e) => return Err(e),
                 }
             }
 

@@ -236,7 +236,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
         let context_token =
             create_context_token(&state.config, &command.team_id, &command.user_id, None)?;
         let share_url = format!(
-            "{}/upload?slack_context={}",
+            "{}/request?slack_context={}",
             state.public_url, context_token
         );
         let in_transit_disclosure =
@@ -322,7 +322,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
                 expiry_secs,
             )?;
             let receive_url = format!(
-                "{}/request/receive?token={}",
+                "{}/slack/request/receive?token={}",
                 state.public_url, receive_token
             );
             let install = state
