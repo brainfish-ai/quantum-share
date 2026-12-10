@@ -159,11 +159,12 @@ pub fn router<B: Backend + slack::router_support::SlackBackend>(
     slack_config: Option<slack::SlackConfig>,
 ) -> Router {
     let state = AppState {
-        backend,
+        backend: backend.clone(),
         config: Arc::new(config),
-        slack_config: slack_config.map(Arc::new),
+        slack_config: slack_config.clone().map(Arc::new),
     };
-    Router::new()
+    
+    let mut app = Router::new()
         .route("/health", get(health::<B>))
         .route("/api/config", get(app_config::<B>))
         .route("/api/secrets", post(create_secret::<B>))
@@ -179,7 +180,24 @@ pub fn router<B: Backend + slack::router_support::SlackBackend>(
         .route("/api/requests/{id}/collect", post(collect_reply::<B>))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(axum::middleware::map_response(private))
-        .with_state(state)
+        .with_state(state);
+    
+    // Mount Slack routes if config is present
+    if let Some(slack_cfg) = slack_config {
+        // Get public_url from environment for Slack routes
+        let public_url = std::env::var("PUBLIC_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string());
+        
+        let slack_state = slack_routes::SlackState {
+            backend,
+            config: Arc::new(slack_cfg),
+            public_url,
+        };
+        
+        app = app.merge(slack_routes::slack_router(slack_state));
+    }
+    
+    app
 }
 
 /// API responses are never cached and never indexed.

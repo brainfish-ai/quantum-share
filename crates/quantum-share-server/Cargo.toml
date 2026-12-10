@@ -8,7 +8,7 @@ description = "HTTP API for Quantum Share, shared by the self-hosted server and 
 
 [dependencies]
 quantum-share-core = { path = "../quantum-share-core" }
-axum = { version = "0.8", default-features = false, features = ["json", "form"] }
+axum = { version = "0.8", default-features = false, features = ["json", "form", "query"] }
 bytes = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -24,7 +24,7 @@ html-escape = "0.2"
 urlencoding = "2.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
