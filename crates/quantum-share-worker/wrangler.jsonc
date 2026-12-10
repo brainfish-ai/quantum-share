@@ -67,6 +67,9 @@
           { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      // The REPLACE_WITH_* IDs are markers. The deploy workflow runs scripts/ensure-kv.mjs, which finds or
+      // creates the namespaces (quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES) and fills in the real
+      // IDs in its own checkout. Never commit real IDs. To deploy by hand, run the script first.
       "kv_namespaces": [
         { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_STAGING_WORKSPACES_ID" },
         { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_STAGING_NONCES_ID" }
@@ -98,6 +101,9 @@
           { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
         ]
       },
+      // The REPLACE_WITH_* IDs are markers. The deploy workflow runs scripts/ensure-kv.mjs, which finds or
+      // creates the namespaces (quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES) and fills in the real
+      // IDs in its own checkout. Never commit real IDs. To deploy by hand, run the script first.
       "kv_namespaces": [
         { "binding": "SLACK_WORKSPACES", "id": "REPLACE_WITH_PROD_WORKSPACES_ID" },
         { "binding": "SLACK_NONCES", "id": "REPLACE_WITH_PROD_NONCES_ID" }

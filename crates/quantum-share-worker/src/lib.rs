@@ -134,17 +134,27 @@ fn is_private(path: &str) -> bool {
             .any(|p| path.starts_with(p))
 }
 
+/// What every `/slack` route answers while the Slack secrets aren't all set on this Worker.
+fn slack_not_configured() -> Response<axum::body::Body> {
+    let mut res = Response::new(axum::body::Body::from(
+        r#"{"error":"slack_not_configured","message":"Slack not configured"}"#,
+    ));
+    *res.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    res
+}
+
 #[event(scheduled)]
 pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     // Process Slack request flow nudges every 5 minutes
     let backend = WorkerBackend::new(env.clone());
 
-    let slack_config = match slack_config_from_env(&env) {
-        Ok(c) => c,
-        Err(e) => {
-            console_error!("Failed to load Slack config: {:?}", e);
-            return;
-        }
+    // Without Slack secrets there are no workspaces and nothing to nudge, so a tick is a no-op.
+    let Ok(slack_config) = slack_config_from_env(&env) else {
+        return;
     };
 
     let public_url = env
@@ -182,6 +192,10 @@ async fn fetch(
         for warning in &config.warnings {
             console_warn!("{warning}");
         }
+    }
+
+    if is_slack(&path) && slack_config_from_env(&env).is_err() {
+        return Ok(secure(slack_not_configured(), &config, &path));
     }
 
     if is_api(&path) || is_slack(&path) {

@@ -25,6 +25,12 @@ on:
         required: false
       TURNSTILE_SECRET_KEY:
         required: false
+      SLACK_CLIENT_ID:
+        required: false
+      SLACK_CLIENT_SECRET:
+        required: false
+      SLACK_SIGNING_SECRET:
+        required: false
   workflow_dispatch:
     inputs:
       environment:
@@ -107,11 +113,22 @@ jobs:
         working-directory: crates/quantum-share-worker
         run: node check-config.mjs "$TARGET"
 
+      # wrangler.jsonc keeps marker IDs for the Slack KV namespaces. This finds each namespace by
+      # title (quantum-share-<env>-<BINDING>), creates it only if it's missing, and writes the real
+      # IDs into wrangler.jsonc in this runner's checkout. It fails if any marker is left, so reruns
+      # are safe and a deploy never goes out with a placeholder. The token needs Workers KV Storage: Edit.
+      - name: Set up the Slack KV namespaces
+        working-directory: crates/quantum-share-worker
+        run: node scripts/ensure-kv.mjs "$TARGET"
+
       - name: Deploy
         working-directory: crates/quantum-share-worker
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
+          SLACK_CLIENT_SECRET: ${{ secrets.SLACK_CLIENT_SECRET }}
+          SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
           TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
         run: |
@@ -127,10 +144,49 @@ jobs:
 
           # Secrets go up with the deploy, from a file that only this step can read and that
           # is deleted when it ends. Unset secrets are left out, so those features stay off.
+          # A deploy keeps the secrets already on the Worker, so only what's listed here changes.
           secrets="$RUNNER_TEMP/secrets.json"
-          trap 'rm -f "$secrets"' EXIT
-          (umask 077 && jq -n --arg resend "$RESEND_API_KEY" --arg turnstile "$TURNSTILE_SECRET_KEY" \
-            '{RESEND_API_KEY: $resend, TURNSTILE_SECRET_KEY: $turnstile} | with_entries(select(.value != ""))' > "$secrets")
+          trap 'rm -f "$secrets" "$RUNNER_TEMP/secret-list.err"' EXIT
+
+          # Slack needs all four secrets. The token key encrypts the bot tokens at rest, so it is
+          # made once, here, and never replaced: a new key would orphan every stored token.
+          SLACK_TOKEN_ENCRYPTION_KEY=""
+          if [ -n "$SLACK_CLIENT_ID" ] && [ -n "$SLACK_CLIENT_SECRET" ] && [ -n "$SLACK_SIGNING_SECRET" ]; then
+            # An error here must stop the deploy, not look like "no key yet".
+            if listed=$(npx wrangler secret list --env "$TARGET" --format json 2>"$RUNNER_TEMP/secret-list.err"); then
+              :
+            elif grep -q "code: 10007" "$RUNNER_TEMP/secret-list.err"; then
+              listed='[]' # the Worker doesn't exist yet, so it has no secrets
+            else
+              cat "$RUNNER_TEMP/secret-list.err"
+              echo "::error::Couldn't list the secrets on the $TARGET Worker, so the Slack token key wasn't touched"
+              exit 1
+            fi
+            has_key=$(jq -r 'any(.[]; .name == "SLACK_TOKEN_ENCRYPTION_KEY")' <<<"$listed") \
+              || { echo "::error::Couldn't read the secret list for $TARGET"; exit 1; }
+            if [ "$has_key" = true ]; then
+              echo "Keeping the existing SLACK_TOKEN_ENCRYPTION_KEY"
+            else
+              SLACK_TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32) # 32 bytes, hex, as the Worker expects
+              echo "::add-mask::$SLACK_TOKEN_ENCRYPTION_KEY"
+              echo "Made a new SLACK_TOKEN_ENCRYPTION_KEY"
+            fi
+          elif [ -n "$SLACK_CLIENT_ID$SLACK_CLIENT_SECRET$SLACK_SIGNING_SECRET" ]; then
+            echo "::warning::Slack needs SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and SLACK_SIGNING_SECRET all set, so none were uploaded"
+            SLACK_CLIENT_ID="" SLACK_CLIENT_SECRET="" SLACK_SIGNING_SECRET=""
+          else
+            echo "::notice::Slack secrets aren't set, so Slack is off on $TARGET"
+          fi
+          export SLACK_CLIENT_ID SLACK_CLIENT_SECRET SLACK_SIGNING_SECRET SLACK_TOKEN_ENCRYPTION_KEY
+
+          (umask 077 && jq -n '{
+              RESEND_API_KEY: env.RESEND_API_KEY,
+              TURNSTILE_SECRET_KEY: env.TURNSTILE_SECRET_KEY,
+              SLACK_CLIENT_ID: env.SLACK_CLIENT_ID,
+              SLACK_CLIENT_SECRET: env.SLACK_CLIENT_SECRET,
+              SLACK_SIGNING_SECRET: env.SLACK_SIGNING_SECRET,
+              SLACK_TOKEN_ENCRYPTION_KEY: env.SLACK_TOKEN_ENCRYPTION_KEY
+            } | with_entries(select(.value != null and .value != ""))' > "$secrets")
           echo "Uploading secrets: $(jq -r 'keys | join(", ")' "$secrets")"
           args+=(--secrets-file "$secrets")
 
@@ -140,6 +196,7 @@ jobs:
         env:
           STAGING_PUBLIC_URL: ${{ vars.STAGING_PUBLIC_URL }}
           HAS_RESEND: ${{ secrets.RESEND_API_KEY != '' }}
+          HAS_SLACK: ${{ secrets.SLACK_CLIENT_ID != '' && secrets.SLACK_CLIENT_SECRET != '' && secrets.SLACK_SIGNING_SECRET != '' }}
         run: |
           set -euo pipefail
           if [ "$TARGET" = production ]; then url="$PRODUCTION_URL"; else url="${STAGING_PUBLIC_URL:-$STAGING_URL}"; fi
@@ -156,9 +213,22 @@ jobs:
               grep -q "Disallow: /s/" <<<"$(curl -sf "$url/robots.txt")" \
                 || { echo "::error::$url/robots.txt doesn't disallow /s/"; exit 1; }
               # The site must serve exactly this build, the same files a release's web-SHA256SUMS lists.
+              # New assets take a little while to reach every Cloudflare location, and the first
+              # check right after an upload can see missing or stale files (a 404 for the new
+              # script, or the old page under a new route), so a mismatch is retried for two minutes.
               (cd web && npm run -s manifest) > web-SHA256SUMS
-              node web/scripts/verify-deployment.mjs "$url" web-SHA256SUMS \
-                || { echo "::error::$url serves files that differ from this build"; exit 1; }
+              ok=false
+              for attempt in $(seq 1 12); do
+                if node web/scripts/verify-deployment.mjs "$url" web-SHA256SUMS; then ok=true; break; fi
+                echo "Files don't match yet (try $attempt of 12)"
+                sleep 10
+              done
+              [ "$ok" = true ] || { echo "::error::$url serves files that differ from this build"; exit 1; }
+              # With Slack set up, the install page must work, which needs the secrets and the KV namespaces.
+              if [ "$HAS_SLACK" = true ]; then
+                code=$(curl -s -o /dev/null -w '%{http_code}' "$url/slack/install")
+                [ "$code" = 200 ] || { echo "::error::$url/slack/install answered $code. Check the Slack secrets and KV namespaces on the $TARGET Worker."; exit 1; }
+              fi
               exit 0
             fi
             sleep 5

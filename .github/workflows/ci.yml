@@ -303,7 +303,12 @@ jobs:
             --var SLACK_TOKEN_ENCRYPTION_KEY:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
             --var SLACK_API_BASE_URL:http://127.0.0.1:4011/api \
             > ../../wrangler-turnstile.log 2>&1 &
-          for port in 8787 8788; do
+          # A third with no Slack secrets, like a deploy before they're added.
+          npx wrangler dev --port 8789 --ip 127.0.0.1 --inspector-port 9331 \
+            --persist-to /tmp/wrangler-no-slack \
+            --var PUBLIC_URL:http://127.0.0.1:8789 \
+            > ../../wrangler-no-slack.log 2>&1 &
+          for port in 8787 8788 8789; do
             for _ in $(seq 1 90); do curl -sf http://127.0.0.1:$port/health && break; sleep 2; done
             curl -sf http://127.0.0.1:$port/health || { cat ../../wrangler*.log; exit 1; }
           done
@@ -342,9 +347,20 @@ jobs:
         # The Slack integration spec takes its Turnstile branch here (the reveal under a human check).
         run: npx playwright test e2e/turnstile.spec.ts e2e/slack-integration.spec.ts --output test-results-turnstile
 
+      - name: Run Playwright against the Worker without Slack secrets
+        working-directory: web
+        env:
+          QS_WEB_URL: http://127.0.0.1:8789
+          NO_SLACK_E2E: "1"
+        run: npx playwright test e2e/slack-unconfigured.spec.ts --output test-results-no-slack
+
+      - name: Test the deploy scripts
+        working-directory: crates/quantum-share-worker
+        run: node --test scripts/
+
       - name: Worker logs
         if: always()
-        run: cat wrangler.log wrangler-turnstile.log || true
+        run: cat wrangler.log wrangler-turnstile.log wrangler-no-slack.log || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
