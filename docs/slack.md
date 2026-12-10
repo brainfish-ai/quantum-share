@@ -37,7 +37,7 @@ The core rule: **the server and Slack never see plaintext or encryption keys.**
 
 - **Context tokens are signed and short-lived.** When you click the button from `/qshare`, the app creates a signed token that identifies your workspace, your user, and optionally the target channel or person. The token expires after 5 minutes and can only be used once. It opens the web app with that context pre-filled, so after you encrypt and create the link, the app can post it to the right place.
 
-- **Workspace bot tokens are encrypted at rest.** When a workspace installs the app via OAuth, the Worker encrypts its bot token with a secret key before storing it in KV. The token is only decrypted when the app needs to post a message on behalf of that workspace.
+- **Workspace bot tokens are encrypted at rest with XChaCha20-Poly1305 authenticated encryption.** When a workspace installs the app via OAuth, the Worker encrypts its bot token before storing it in KV. Each token is bound to its `team_id` as associated data, uses a fresh random nonce, and includes authentication tags that reject any tampering. The token is only decrypted when the app needs to post a message on behalf of that workspace.
 
 - **Request signatures are verified.** Every request from Slack (slash commands, events, OAuth callback) is verified against Slack's signature with a timestamp replay window, so the Worker only acts on requests that came from Slack within the last 5 minutes.
 
@@ -116,6 +116,26 @@ npx wrangler deploy --env production
 ```
 
 The Slack app is now live at `https://your-domain.com/slack`. Test it in your workspace, then distribute it from **Manage Distribution** in the app settings if you want other workspaces to install it.
+
+## Token Storage
+
+Workspace bot tokens are encrypted at rest in KV using **XChaCha20-Poly1305** authenticated encryption:
+
+- **Key**: 32-byte key decoded from `SLACK_TOKEN_ENCRYPTION_KEY` (hex-encoded)
+- **Nonce**: Fresh random 24-byte nonce per token (never reused)
+- **Associated Data**: `team_id` bound to authenticate workspace ownership
+- **Storage Format**: `version || nonce || ciphertext` (hex-encoded)
+  - Version byte (0x01)
+  - 24-byte XChaCha20 nonce
+  - Ciphertext with integrated Poly1305 authentication tag
+
+**Security Properties**:
+- **Authenticated encryption**: Tampered ciphertexts are rejected
+- **Domain separation**: Each token is cryptographically bound to its `team_id`
+- **Decryption failures are clean errors** (never panics)
+- Wrong key, wrong team, or tampered data all fail authentication
+
+Rotating `SLACK_TOKEN_ENCRYPTION_KEY` requires re-encrypting every stored token (each with a fresh nonce).
 
 ## Endpoints
 

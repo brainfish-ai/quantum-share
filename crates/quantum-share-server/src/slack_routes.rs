@@ -433,6 +433,7 @@ pub async fn post_to_slack_shared<B: SlackBackend>(
     // Decrypt bot token
     let bot_token = decrypt_token(
         &install.encrypted_bot_token,
+        &context.workspace_id,
         &state.config.token_encryption_key,
     )?;
 

@@ -131,7 +131,7 @@ where
         .bot_user_id
         .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing bot user ID".into()))?;
 
-    let encrypted_token = encrypt_token(&token, &state.config.token_encryption_key)?;
+    let encrypted_token = encrypt_token(&token, &team.id, &state.config.token_encryption_key)?;
 
     let install = WorkspaceInstall {
         team_id: team.id,

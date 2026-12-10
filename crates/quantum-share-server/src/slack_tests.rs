@@ -91,12 +91,108 @@ mod tests {
     fn test_token_encryption_roundtrip() {
         let config = test_config();
         let token = "xoxb-123456789-abcdefghij";
+        let team_id = "T123456";
 
-        let encrypted = encrypt_token(token, &config.token_encryption_key).unwrap();
+        let encrypted = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
         assert_ne!(encrypted, token);
+        // Check format: version (2 hex chars) + nonce (48 hex chars) + ciphertext
+        assert!(encrypted.len() > 50);
 
-        let decrypted = decrypt_token(&encrypted, &config.token_encryption_key).unwrap();
+        let decrypted = decrypt_token(&encrypted, team_id, &config.token_encryption_key).unwrap();
         assert_eq!(decrypted, token);
+    }
+
+    #[test]
+    fn test_token_encryption_different_nonces() {
+        let config = test_config();
+        let token = "xoxb-same-token";
+        let team_id = "T123456";
+
+        // Encrypting the same token twice should produce different ciphertexts
+        // due to random nonces
+        let encrypted1 = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
+        let encrypted2 = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
+        assert_ne!(encrypted1, encrypted2);
+
+        // But both should decrypt to the same value
+        let decrypted1 = decrypt_token(&encrypted1, team_id, &config.token_encryption_key).unwrap();
+        let decrypted2 = decrypt_token(&encrypted2, team_id, &config.token_encryption_key).unwrap();
+        assert_eq!(decrypted1, token);
+        assert_eq!(decrypted2, token);
+    }
+
+    #[test]
+    fn test_token_decryption_tampered_ciphertext() {
+        use crate::error::ApiError;
+        let config = test_config();
+        let token = "xoxb-123456789-abcdefghij";
+        let team_id = "T123456";
+
+        let encrypted = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
+
+        // Tamper with the last byte of the ciphertext
+        let mut tampered = encrypted.clone();
+        let last_char = tampered.pop().unwrap();
+        let new_char = if last_char == 'a' { 'b' } else { 'a' };
+        tampered.push(new_char);
+
+        // Decryption should fail due to authentication failure
+        let result = decrypt_token(&tampered, team_id, &config.token_encryption_key);
+        assert!(result.is_err());
+        matches!(result.unwrap_err(), ApiError::Forbidden(_, _));
+    }
+
+    #[test]
+    fn test_token_decryption_wrong_team_id() {
+        use crate::error::ApiError;
+        let config = test_config();
+        let token = "xoxb-123456789-abcdefghij";
+        let team_id = "T123456";
+        let wrong_team = "T999999";
+
+        let encrypted = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
+
+        // Decryption with wrong team_id should fail (authenticated encryption failure)
+        let result = decrypt_token(&encrypted, wrong_team, &config.token_encryption_key);
+        assert!(result.is_err());
+        matches!(result.unwrap_err(), ApiError::Forbidden(_, _));
+    }
+
+    #[test]
+    fn test_token_decryption_wrong_key() {
+        use crate::error::ApiError;
+        let config = test_config();
+        let token = "xoxb-123456789-abcdefghij";
+        let team_id = "T123456";
+        let wrong_key = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+
+        let encrypted = encrypt_token(token, team_id, &config.token_encryption_key).unwrap();
+
+        // Decryption with wrong key should fail (authenticated encryption failure)
+        let result = decrypt_token(&encrypted, team_id, wrong_key);
+        assert!(result.is_err());
+        matches!(result.unwrap_err(), ApiError::Forbidden(_, _));
+    }
+
+    #[test]
+    fn test_token_decryption_invalid_format() {
+        use crate::error::ApiError;
+        let config = test_config();
+        let team_id = "T123456";
+
+        // Too short
+        let result = decrypt_token("deadbeef", team_id, &config.token_encryption_key);
+        assert!(result.is_err());
+        matches!(result.unwrap_err(), ApiError::BadRequest(_, _));
+
+        // Wrong version byte
+        let mut wrong_version = vec![99u8]; // version 99
+        wrong_version.extend_from_slice(&[0u8; 24]); // nonce
+        wrong_version.extend_from_slice(&[0u8; 32]); // some ciphertext
+        let wrong_version_hex = encode_hex(&wrong_version);
+        let result = decrypt_token(&wrong_version_hex, team_id, &config.token_encryption_key);
+        assert!(result.is_err());
+        matches!(result.unwrap_err(), ApiError::BadRequest(_, _));
     }
 
     #[test]

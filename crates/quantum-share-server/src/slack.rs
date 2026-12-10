@@ -4,14 +4,18 @@
 //! - Verifies Slack request signatures on every endpoint
 //! - OAuth uses state parameters
 //! - Context tokens are signed, short-lived and single-use
-//! - Workspace bot tokens are encrypted at rest
+//! - Workspace bot tokens encrypted with XChaCha20-Poly1305 (authenticated encryption)
 //! - No secrets in logs
 
 use crate::error::ApiError;
 use base64::Engine;
+use chacha20poly1305::{
+    aead::{Aead, KeyInit as AeadKeyInit},
+    XChaCha20Poly1305, XNonce,
+};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -151,7 +155,7 @@ pub fn verify_slack_signature(
     let sig_basestring = format!("{}:{}:", SIGNATURE_VERSION, timestamp);
     let sig_basestring = [sig_basestring.as_bytes(), body].concat();
 
-    let mut mac = HmacSha256::new_from_slice(signing_secret.as_bytes())
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(&sig_basestring);
     let expected = encode_hex(&mac.finalize().into_bytes());
@@ -181,36 +185,53 @@ pub fn verify_slack_signature(
     }
 }
 
-/// Encrypts a workspace bot token for storage using XOR with key stretching
-pub fn encrypt_token(token: &str, key_hex: &str) -> Result<String> {
+const TOKEN_ENCRYPTION_VERSION: u8 = 1;
+
+/// Encrypts a workspace bot token for storage with XChaCha20-Poly1305 authenticated encryption.
+///
+/// Format: version byte || 24-byte nonce || ciphertext+tag
+/// The team_id is bound as associated data for domain separation.
+pub fn encrypt_token(token: &str, team_id: &str, key_hex: &str) -> Result<String> {
     let key_bytes = decode_hex(key_hex)?;
     if key_bytes.len() != 32 {
         return Err(ApiError::internal("encryption key must be 32 bytes"));
     }
 
-    // Stretch key with SHA-256 to match token length
-    let token_bytes = token.as_bytes();
-    let mut key_stream = Vec::with_capacity(token_bytes.len());
-    let mut hasher_input = key_bytes.clone();
+    // Generate fresh random nonce (24 bytes for XChaCha20)
+    let mut nonce_bytes = [0u8; 24];
+    getrandom::getrandom(&mut nonce_bytes)
+        .map_err(|e| ApiError::internal(format!("rng error: {e}")))?;
+    let nonce = XNonce::from(nonce_bytes);
 
-    while key_stream.len() < token_bytes.len() {
-        let mut hasher = Sha256::new();
-        hasher.update(&hasher_input);
-        let hash = hasher.finalize();
-        key_stream.extend_from_slice(&hash);
-        hasher_input = hash.to_vec();
-    }
+    // Encrypt with team_id as associated data
+    let cipher = XChaCha20Poly1305::new((&key_bytes[..]).into());
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            chacha20poly1305::aead::Payload {
+                msg: token.as_bytes(),
+                aad: team_id.as_bytes(),
+            },
+        )
+        .map_err(|e| ApiError::internal(format!("encryption failed: {e}")))?;
 
-    let mut encrypted = Vec::with_capacity(token_bytes.len());
-    for (i, &byte) in token_bytes.iter().enumerate() {
-        encrypted.push(byte ^ key_stream[i]);
-    }
+    // Store as: version || nonce || ciphertext
+    let mut result = Vec::with_capacity(1 + 24 + ciphertext.len());
+    result.push(TOKEN_ENCRYPTION_VERSION);
+    result.extend_from_slice(&nonce_bytes);
+    result.extend_from_slice(&ciphertext);
 
-    Ok(encode_hex(&encrypted))
+    Ok(encode_hex(&result))
 }
 
-/// Decrypts a workspace bot token
-pub fn decrypt_token(encrypted_hex: &str, key_hex: &str) -> Result<String> {
+/// Decrypts a workspace bot token with authenticated encryption.
+///
+/// Returns an error (never panics) if:
+/// - The ciphertext was tampered with
+/// - The wrong team_id is provided
+/// - The wrong key is used
+/// - The format is invalid
+pub fn decrypt_token(encrypted_hex: &str, team_id: &str, key_hex: &str) -> Result<String> {
     let key_bytes = decode_hex(key_hex)?;
     if key_bytes.len() != 32 {
         return Err(ApiError::internal("encryption key must be 32 bytes"));
@@ -218,24 +239,49 @@ pub fn decrypt_token(encrypted_hex: &str, key_hex: &str) -> Result<String> {
 
     let encrypted_bytes = decode_hex(encrypted_hex)?;
 
-    // Stretch key with SHA-256 to match ciphertext length
-    let mut key_stream = Vec::with_capacity(encrypted_bytes.len());
-    let mut hasher_input = key_bytes.clone();
-
-    while key_stream.len() < encrypted_bytes.len() {
-        let mut hasher = Sha256::new();
-        hasher.update(&hasher_input);
-        let hash = hasher.finalize();
-        key_stream.extend_from_slice(&hash);
-        hasher_input = hash.to_vec();
+    // Parse: version || nonce || ciphertext
+    if encrypted_bytes.len() < 1 + 24 + 16 {
+        // 16 is the Poly1305 tag size
+        return Err(ApiError::BadRequest(
+            "invalid_token",
+            "encrypted token is too short".into(),
+        ));
     }
 
-    let mut decrypted = Vec::with_capacity(encrypted_bytes.len());
-    for (i, &byte) in encrypted_bytes.iter().enumerate() {
-        decrypted.push(byte ^ key_stream[i]);
+    let version = encrypted_bytes[0];
+    if version != TOKEN_ENCRYPTION_VERSION {
+        return Err(ApiError::BadRequest(
+            "invalid_token",
+            format!("unsupported token encryption version: {}", version),
+        ));
     }
 
-    String::from_utf8(decrypted).map_err(|e| ApiError::internal(format!("utf8: {e}")))
+    let nonce = XNonce::from_slice(&encrypted_bytes[1..25]);
+    let ciphertext = &encrypted_bytes[25..];
+
+    // Decrypt and authenticate with team_id as associated data
+    let cipher = XChaCha20Poly1305::new((&key_bytes[..]).into());
+    let plaintext = cipher
+        .decrypt(
+            nonce,
+            chacha20poly1305::aead::Payload {
+                msg: ciphertext,
+                aad: team_id.as_bytes(),
+            },
+        )
+        .map_err(|_| {
+            ApiError::Forbidden(
+                "decryption_failed",
+                "token decryption failed - tampered ciphertext, wrong team, or wrong key".into(),
+            )
+        })?;
+
+    String::from_utf8(plaintext).map_err(|_| {
+        ApiError::Forbidden(
+            "decryption_failed",
+            "decrypted token is not valid UTF-8".into(),
+        )
+    })
 }
 
 /// Creates a signed context token
@@ -260,7 +306,7 @@ pub fn create_context_token(
     };
 
     let json = serde_json::to_string(&token)?;
-    let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes())
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(json.as_bytes());
     let signature = encode_hex(&mac.finalize().into_bytes());
@@ -285,7 +331,7 @@ pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<Context
         .map_err(|_| ApiError::BadRequest("invalid_token", "token is not valid utf8".into()))?;
 
     // Verify signature
-    let mut mac = HmacSha256::new_from_slice(config.signing_secret.as_bytes())
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
         .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
     mac.update(json.as_bytes());
     let expected_sig = encode_hex(&mac.finalize().into_bytes());
