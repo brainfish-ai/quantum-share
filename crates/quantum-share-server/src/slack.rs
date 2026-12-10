@@ -61,6 +61,26 @@ pub struct ContextToken {
     pub nonce: String,
 }
 
+/// Purpose-bound token for request flow steps
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestTokenPurpose {
+    Receive,
+    Compose,
+    Open,
+}
+
+/// A signed, single-use, purpose-bound token for request flow
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RequestFlowToken {
+    pub request_id: String,
+    pub team_id: String,
+    pub slack_user_id: String,
+    pub purpose: RequestTokenPurpose,
+    pub expires_at: i64,
+    pub nonce: String,
+}
+
 /// OAuth callback parameters
 #[derive(Debug, Clone, Deserialize)]
 pub struct OAuthCallback {
@@ -366,6 +386,86 @@ pub fn verify_context_token(config: &SlackConfig, token: &str) -> Result<Context
     }
 
     Ok(context)
+}
+
+/// Signs a request flow token with an expiry appropriate for the purpose
+pub fn sign_request_flow_token(
+    config: &SlackConfig,
+    request_id: &str,
+    team_id: &str,
+    slack_user_id: &str,
+    purpose: RequestTokenPurpose,
+    expiry_secs: i64,
+) -> Result<String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
+        .as_secs() as i64;
+
+    let nonce = quantum_share_core::utils::generate_id()?;
+    let token = RequestFlowToken {
+        request_id: request_id.to_string(),
+        team_id: team_id.to_string(),
+        slack_user_id: slack_user_id.to_string(),
+        purpose,
+        expires_at: now + expiry_secs,
+        nonce,
+    };
+
+    let json = serde_json::to_string(&token)?;
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
+        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
+    mac.update(json.as_bytes());
+    let signature = encode_hex(&mac.finalize().into_bytes());
+
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
+    Ok(format!("{}.{}", encoded, signature))
+}
+
+/// Verifies and decodes a request flow token
+pub fn verify_request_flow_token(config: &SlackConfig, token: &str) -> Result<RequestFlowToken> {
+    let parts: Vec<&str> = token.split('.').collect();
+    if parts.len() != 2 {
+        return Err(ApiError::BadRequest(
+            "invalid_token",
+            "request token format is invalid".into(),
+        ));
+    }
+
+    let json_bytes = quantum_share_core::utils::base64_to_bytes(parts[0])
+        .map_err(|_| ApiError::BadRequest("invalid_token", "token decode failed".into()))?;
+    let json = String::from_utf8(json_bytes)
+        .map_err(|_| ApiError::BadRequest("invalid_token", "token is not valid utf8".into()))?;
+
+    // Verify signature
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(config.signing_secret.as_bytes())
+        .map_err(|e| ApiError::internal(format!("HMAC error: {e}")))?;
+    mac.update(json.as_bytes());
+    let expected_sig = encode_hex(&mac.finalize().into_bytes());
+
+    if parts[1] != expected_sig {
+        return Err(ApiError::Forbidden(
+            "invalid_token",
+            "token signature verification failed".into(),
+        ));
+    }
+
+    let token: RequestFlowToken = serde_json::from_str(&json)?;
+
+    // Check expiry
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| ApiError::internal(format!("time error: {e}")))?
+        .as_secs() as i64;
+
+    if now > token.expires_at {
+        return Err(ApiError::Forbidden(
+            "token_expired",
+            "request token has expired".into(),
+        ));
+    }
+
+    Ok(token)
 }
 
 /// Generates help text for the /qshare command

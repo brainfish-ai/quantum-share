@@ -163,4 +163,11 @@ pub trait Backend: Clone + Send + Sync + 'static {
         now: i64,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<quantum_share_core::types::SlackRequestFlow>>> + Send;
+
+    /// Consumes a request flow token (atomic check-and-set, returns true if consumed, false if already used).
+    fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> impl Future<Output = Result<bool>> + Send;
 }

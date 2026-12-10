@@ -16,6 +16,7 @@ struct Memory {
     limits: HashMap<String, u32>,
     outbound: Vec<OutboundRequest>,
     slack_flows: HashMap<String, quantum_share_core::types::SlackRequestFlow>,
+    consumed_tokens: HashMap<String, i64>, // nonce -> expiry
 }
 
 #[derive(Clone, Default)]
@@ -239,6 +240,24 @@ impl Backend for MemoryBackend {
             .cloned()
             .collect();
         Ok(flows)
+    }
+
+    async fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> Result<bool> {
+        let mut m = self.inner.lock().unwrap();
+        let now = self.now();
+        // Clean up expired tokens
+        m.consumed_tokens.retain(|_, exp| *exp > now);
+        // Try to consume
+        if m.consumed_tokens.contains_key(token_nonce) {
+            Ok(false)
+        } else {
+            m.consumed_tokens.insert(token_nonce.to_string(), now + ttl_seconds);
+            Ok(true)
+        }
     }
 }
 

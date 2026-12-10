@@ -487,4 +487,27 @@ impl Backend for WorkerBackend {
             Ok(flows)
         })
     }
+
+    fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let env = self.env.clone();
+        let token_nonce = token_nonce.to_string();
+        sendable(async move {
+            let do_obj = env.durable_object("SLACK_FLOWS").map_err(storage)?;
+            let do_stub = do_obj.id_from_name("singleton").map_err(storage)?.get_stub().map_err(storage)?;
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post);
+            let req = Request::new_with_init(&format!("https://fake-host/consume_token?nonce={token_nonce}&ttl={ttl_seconds}"), &init).map_err(storage)?;
+            let mut res = do_stub.fetch_with_request(req).await.map_err(storage)?;
+            let status = res.status_code();
+            if status != 200 {
+                return Err(ApiError::storage("failed to consume token"));
+            }
+            let consumed: bool = res.json().await.map_err(storage)?;
+            Ok(consumed)
+        })
+    }
 }

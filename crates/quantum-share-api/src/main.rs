@@ -384,6 +384,28 @@ impl Backend for RedisBackend {
         }
         Ok(flows)
     }
+
+    async fn consume_request_flow_token(
+        &self,
+        token_nonce: &str,
+        ttl_seconds: i64,
+    ) -> Result<bool> {
+        let key = format!("token:{token_nonce}");
+        // Try to set NX (only if not exists) with expiry
+        let result: Option<String> = self
+            .redis
+            .set(
+                &key,
+                "1",
+                Some(fred::types::Expiration::EX(ttl_seconds)),
+                Some(fred::types::SetOptions::NX),
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        // If SET NX succeeded, result is "OK", meaning token was consumed
+        Ok(result.is_some())
+    }
 }
 
 struct EnvSettings;
