@@ -183,7 +183,7 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
     use crate::slack::{encrypt_token, WorkspaceInstall};
     use serde::Deserialize;
     use std::time::{SystemTime, UNIX_EPOCH};
-    
+
     #[derive(Deserialize)]
     struct OAuthAccessResponse {
         ok: bool,
@@ -192,21 +192,21 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
         bot_user_id: Option<String>,
         error: Option<String>,
     }
-    
+
     #[derive(Deserialize)]
     struct OAuthTeam {
         id: String,
         name: String,
     }
-    
+
     let code = params.get("code").ok_or_else(|| {
         ApiError::BadRequest("missing_code", "OAuth code parameter is required".into())
     })?;
-    
+
     let state_param = params.get("state").ok_or_else(|| {
         ApiError::BadRequest("missing_state", "OAuth state parameter is required".into())
     })?;
-    
+
     // Verify and consume OAuth state (CSRF protection)
     if !state.backend.verify_oauth_state(state_param).await? {
         return Err(ApiError::BadRequest(
@@ -214,7 +214,7 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
             "OAuth state parameter is missing, invalid, or already used".into(),
         ));
     }
-    
+
     // Exchange code for access token
     let client = reqwest::Client::new();
     let form_data = [
@@ -222,7 +222,7 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
         ("client_secret", state.config.client_secret.as_str()),
         ("code", code.as_str()),
     ];
-    
+
     let url = format!("{}/oauth.v2.access", state.config.api_base_url);
     let response = client
         .post(&url)
@@ -233,12 +233,12 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
             debug!(error = ?e, "OAuth token exchange failed");
             ApiError::Unavailable("oauth_failed", "failed to contact Slack".into())
         })?;
-    
+
     let data: OAuthAccessResponse = response.json().await.map_err(|e| {
         debug!(error = ?e, "failed to parse OAuth response");
         ApiError::Unavailable("oauth_failed", "invalid response from Slack".into())
     })?;
-    
+
     if !data.ok {
         debug!(error = ?data.error, "OAuth access denied");
         return Err(ApiError::BadRequest(
@@ -247,7 +247,7 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
                 .unwrap_or_else(|| "OAuth authorization failed".into()),
         ));
     }
-    
+
     let team = data
         .team
         .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing team data".into()))?;
@@ -257,9 +257,9 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
     let bot_user_id = data
         .bot_user_id
         .ok_or_else(|| ApiError::Unavailable("oauth_failed", "missing bot user ID".into()))?;
-    
+
     let encrypted_token = encrypt_token(&token, &team.id, &state.config.token_encryption_key)?;
-    
+
     let install = WorkspaceInstall {
         team_id: team.id,
         team_name: team.name,
@@ -270,11 +270,11 @@ pub async fn oauth_callback<B: Backend + SlackBackend>(
             .unwrap()
             .as_secs() as i64,
     };
-    
+
     state.backend.put_workspace_install(&install).await?;
-    
+
     debug!(team_id = %install.team_id, "Slack workspace installed");
-    
+
     Ok(axum::response::Html(create_oauth_callback_success_page()))
 }
 
@@ -1086,6 +1086,7 @@ pub async fn send_slack_dm(
 
 /// Create Slack subrouter with all /slack/* routes
 pub fn slack_router<B: Backend + SlackBackend>(state: SlackState<B>) -> Router {
+    #[allow(unused_mut)]
     let mut router = Router::new()
         .route("/slack", get(install_page))
         .route("/slack/install", get(install_page))
@@ -1096,13 +1097,13 @@ pub fn slack_router<B: Backend + SlackBackend>(state: SlackState<B>) -> Router {
         .route("/slack/request/receive", get(receive_request))
         .route("/slack/request/compose", get(compose_request))
         .route("/slack/request/open", get(open_request));
-    
+
     // OAuth callback is only available for non-WASM targets (API server)
     // Worker has its own OAuth implementation
     #[cfg(not(target_family = "wasm"))]
     {
         router = router.route("/slack/oauth/callback", get(oauth_callback));
     }
-    
+
     router.with_state(state)
 }
