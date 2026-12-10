@@ -688,7 +688,7 @@ pub async fn receive_request<B: Backend + SlackBackend>(
         "token parameter required".into(),
     ))?;
 
-    // Verify and consume token
+    // Verify token (but don't consume yet - web app will pass it back in create_request)
     let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Receive {
@@ -698,26 +698,13 @@ pub async fn receive_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Consume token (single-use)
-    let consumed = state
-        .backend
-        .consume_request_flow_token(&flow_token.nonce, 24 * 3600)
-        .await?;
-    if !consumed {
-        return Err(ApiError::Forbidden(
-            "token_used",
-            "this link has already been used".into(),
-        ));
-    }
-
-    // Get flow
+    // Verify flow exists and user matches
     let flow = state
         .backend
         .get_slack_request_flow(&flow_token.request_id)
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    // Verify user matches
     if flow.recipient_slack_user_id != flow_token.slack_user_id {
         return Err(ApiError::Forbidden(
             "wrong_user",
@@ -725,11 +712,8 @@ pub async fn receive_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Redirect to web app request creation page
-    let redirect_url = format!(
-        "{}/request?request_id={}",
-        state.public_url, flow_token.request_id
-    );
+    // Pass token to web app - it will include it in create_request, where we'll consume it atomically
+    let redirect_url = format!("{}/request?slack_token={}", state.public_url, token);
     Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
 }
 
@@ -743,7 +727,7 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         "token parameter required".into(),
     ))?;
 
-    // Verify and consume token
+    // Verify token (but don't consume yet - web app will pass it back in reply_to_request)
     let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Compose {
@@ -753,26 +737,13 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Consume token (single-use)
-    let consumed = state
-        .backend
-        .consume_request_flow_token(&flow_token.nonce, 24 * 3600)
-        .await?;
-    if !consumed {
-        return Err(ApiError::Forbidden(
-            "token_used",
-            "this link has already been used".into(),
-        ));
-    }
-
-    // Get flow
+    // Verify flow exists, user matches, and state is correct
     let flow = state
         .backend
         .get_slack_request_flow(&flow_token.request_id)
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    // Verify user matches
     if flow.sender_slack_user_id != flow_token.slack_user_id {
         return Err(ApiError::Forbidden(
             "wrong_user",
@@ -780,7 +751,6 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Verify state is RecipientReady
     if flow.state != quantum_share_core::types::SlackRequestState::RecipientReady {
         return Err(ApiError::BadRequest(
             "wrong_state",
@@ -788,10 +758,10 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Redirect to web app upload/create page with request context
+    // Pass token to web app with the request_id - it will include token in reply_to_request
     let redirect_url = format!(
-        "{}/upload?request_id={}",
-        state.public_url, flow_token.request_id
+        "{}/r/{}?slack_token={}",
+        state.public_url, flow_token.request_id, token
     );
     Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
 }
@@ -806,7 +776,7 @@ pub async fn open_request<B: Backend + SlackBackend>(
         "token parameter required".into(),
     ))?;
 
-    // Verify and consume token
+    // Verify token (but don't consume yet - web app will pass it back in collect_reply)
     let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Open {
@@ -816,26 +786,13 @@ pub async fn open_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Consume token (single-use)
-    let consumed = state
-        .backend
-        .consume_request_flow_token(&flow_token.nonce, 24 * 3600)
-        .await?;
-    if !consumed {
-        return Err(ApiError::Forbidden(
-            "token_used",
-            "this link has already been used".into(),
-        ));
-    }
-
-    // Get flow
+    // Verify flow exists, user matches, and state is correct
     let flow = state
         .backend
         .get_slack_request_flow(&flow_token.request_id)
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    // Verify user matches
     if flow.recipient_slack_user_id != flow_token.slack_user_id {
         return Err(ApiError::Forbidden(
             "wrong_user",
@@ -843,7 +800,6 @@ pub async fn open_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Verify state is SecretReady
     if flow.state != quantum_share_core::types::SlackRequestState::SecretReady {
         return Err(ApiError::BadRequest(
             "wrong_state",
@@ -851,240 +807,16 @@ pub async fn open_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Redirect to web app view page with request context to decrypt
+    // Pass token to web app with request_id - it will include token in collect_reply
     let redirect_url = format!(
-        "{}/view?request_id={}",
-        state.public_url, flow_token.request_id
+        "{}/requests/{}?slack_token={}",
+        state.public_url, flow_token.request_id, token
     );
     Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
 }
 
-/// API: Recipient submits public key (Created → RecipientReady)
-pub async fn submit_public_key<B: Backend + SlackBackend>(
-    State(state): State<SlackState<B>>,
-    Json(payload): Json<SubmitPublicKeyRequest>,
-) -> Result<Response> {
-    // Get flow
-    let flow = state
-        .backend
-        .get_slack_request_flow(&payload.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    // Update state to RecipientReady with public key stored
-    let updated = state
-        .backend
-        .update_slack_request_flow_state(
-            &payload.request_id,
-            quantum_share_core::types::SlackRequestState::Created,
-            quantum_share_core::types::SlackRequestState::RecipientReady,
-            None,
-            None,
-        )
-        .await?;
-
-    if !updated {
-        return Err(ApiError::BadRequest(
-            "wrong_state",
-            "request is not in Created state".into(),
-        ));
-    }
-
-    // Store public key in a secret or request record
-    // For now, we'll need to add a field to SlackRequestFlow to store the public key
-    // This is a TODO that needs backend support
-
-    // Send DM to sender that recipient is ready
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let install = state
-            .backend
-            .get_workspace_install(&flow.team_id)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-
-        let token = crate::slack::create_request_flow_token(
-            &state.config,
-            &payload.request_id,
-            &flow.sender_slack_user_id,
-            crate::slack::RequestTokenPurpose::Compose,
-        );
-        let compose_url = format!("{}/slack/request/compose?token={}", state.public_url, token);
-
-        post_dm_with_button(
-            &install.bot_token,
-            &flow.sender_slack_user_id,
-            &format!(
-                "<@{}> is ready to receive your secret",
-                flow.recipient_slack_user_id
-            ),
-            "Send secret",
-            &compose_url,
-        )
-        .await?;
-    }
-
-    Ok(Response::default())
-}
-
-#[derive(Deserialize)]
-pub struct SubmitPublicKeyRequest {
-    pub request_id: String,
-    pub public_key: String,
-}
-
-/// API: Get request metadata (public key for sender)
-pub async fn get_request_metadata<B: Backend + SlackBackend>(
-    State(state): State<SlackState<B>>,
-    Path(request_id): Path<String>,
-) -> Result<Json<RequestMetadataResponse>> {
-    let flow = state
-        .backend
-        .get_slack_request_flow(&request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    // TODO: Get public key from storage
-    // For now, return error if not in RecipientReady state
-    if flow.state != quantum_share_core::types::SlackRequestState::RecipientReady {
-        return Err(ApiError::BadRequest(
-            "not_ready",
-            "recipient has not submitted their public key yet".into(),
-        ));
-    }
-
-    Ok(Json(RequestMetadataResponse {
-        request_id: flow.request_id,
-        state: format!("{:?}", flow.state),
-        public_key: None, // TODO: Return actual public key
-    }))
-}
-
-#[derive(Serialize)]
-pub struct RequestMetadataResponse {
-    pub request_id: String,
-    pub state: String,
-    pub public_key: Option<String>,
-}
-
-/// API: Sender submits encrypted secret (RecipientReady → SecretReady)
-pub async fn submit_secret<B: Backend + SlackBackend>(
-    State(state): State<SlackState<B>>,
-    Json(payload): Json<SubmitSecretRequest>,
-) -> Result<Response> {
-    let flow = state
-        .backend
-        .get_slack_request_flow(&payload.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    // Update state to SecretReady
-    let updated = state
-        .backend
-        .update_slack_request_flow_state(
-            &payload.request_id,
-            quantum_share_core::types::SlackRequestState::RecipientReady,
-            quantum_share_core::types::SlackRequestState::SecretReady,
-            None,
-            None,
-        )
-        .await?;
-
-    if !updated {
-        return Err(ApiError::BadRequest(
-            "wrong_state",
-            "request is not in RecipientReady state".into(),
-        ));
-    }
-
-    // Store encrypted secret
-    // TODO: Store encrypted_data
-
-    // Send DM to recipient that secret is ready
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let install = state
-            .backend
-            .get_workspace_install(&flow.team_id)
-            .await?
-            .ok_or(ApiError::NotFound)?;
-
-        let token = crate::slack::create_request_flow_token(
-            &state.config,
-            &payload.request_id,
-            &flow.recipient_slack_user_id,
-            crate::slack::RequestTokenPurpose::Open,
-        );
-        let open_url = format!("{}/slack/request/open?token={}", state.public_url, token);
-
-        post_dm_with_button(
-            &install.bot_token,
-            &flow.recipient_slack_user_id,
-            "Your secret is ready",
-            "Open secret",
-            &open_url,
-        )
-        .await?;
-    }
-
-    Ok(Response::default())
-}
-
-#[derive(Deserialize)]
-pub struct SubmitSecretRequest {
-    pub request_id: String,
-    pub encrypted_data: serde_json::Value,
-    pub is_file: bool,
-}
-
-/// API: Recipient retrieves encrypted secret
-pub async fn get_secret<B: Backend + SlackBackend>(
-    State(state): State<SlackState<B>>,
-    Path(request_id): Path<String>,
-) -> Result<Json<GetSecretResponse>> {
-    let flow = state
-        .backend
-        .get_slack_request_flow(&request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-
-    if flow.state != quantum_share_core::types::SlackRequestState::SecretReady {
-        return Err(ApiError::BadRequest(
-            "not_ready",
-            "secret is not ready yet".into(),
-        ));
-    }
-
-    // TODO: Retrieve encrypted_data from storage
-
-    // Update state to Opened
-    state
-        .backend
-        .update_slack_request_flow_state(
-            &request_id,
-            quantum_share_core::types::SlackRequestState::SecretReady,
-            quantum_share_core::types::SlackRequestState::Opened,
-            None,
-            None,
-        )
-        .await?;
-
-    // TODO: Send receipt DM to sender
-
-    Ok(Json(GetSecretResponse {
-        encrypted_data: serde_json::json!({}), // TODO: Return actual encrypted data
-        is_file: false,                        // TODO: Return actual is_file
-    }))
-}
-
-#[derive(Serialize)]
-pub struct GetSecretResponse {
-    pub encrypted_data: serde_json::Value,
-    pub is_file: bool,
-}
-
 #[cfg(not(target_arch = "wasm32"))]
-async fn post_dm_with_button(
+pub async fn send_slack_dm(
     bot_token: &str,
     user_id: &str,
     text: &str,
