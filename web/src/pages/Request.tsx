@@ -152,7 +152,8 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
       onCreated(stored);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
-        window.location.href = '/expired?reason=invalid';
+        const reason = err.code === 'token_used' ? 'used' : 'invalid';
+        window.location.href = `/expired?reason=${reason}`;
         return;
       }
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');
@@ -597,7 +598,8 @@ export function RequestDetailPage() {
       setOpened(reply.is_file ? { kind: 'file', file: unpackFile(plain) } : { kind: 'text', text: decodeText(plain) });
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
-        window.location.href = '/expired?reason=invalid';
+        const reason = err.code === 'token_used' ? 'used' : 'invalid';
+        window.location.href = `/expired?reason=${reason}`;
         return;
       }
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.');

@@ -698,141 +698,167 @@ async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> 
 pub async fn receive_request<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<Response> {
-    let token = params.get("token").ok_or(ApiError::BadRequest(
-        "missing_token",
-        "token parameter required".into(),
-    ))?;
+) -> Response {
+    let token = match params.get("token") {
+        Some(t) => t,
+        None => {
+            let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     // Verify token (but don't consume yet - web app will pass it back in create_request)
-    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    let flow_token = match crate::slack::verify_request_flow_token(&state.config, token) {
+        Ok(ft) => ft,
+        Err(_) => {
+            // Token is invalid or expired
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Receive {
-        return Err(ApiError::Forbidden(
-            "wrong_purpose",
-            "this token is not for receiving".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Verify flow exists and user matches
-    let flow = state
-        .backend
-        .get_slack_request_flow(&flow_token.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+        Ok(Some(f)) => f,
+        _ => {
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow.recipient_slack_user_id != flow_token.slack_user_id {
-        return Err(ApiError::Forbidden(
-            "wrong_user",
-            "this link is for a different user".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Pass token to web app - it will include it in create_request, where we'll consume it atomically
     let redirect_url = format!("{}/request?slack_token={}", state.public_url, token);
-    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+    (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
 
 /// Handle sender clicking compose button after recipient is ready
 pub async fn compose_request<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<Response> {
-    let token = params.get("token").ok_or(ApiError::BadRequest(
-        "missing_token",
-        "token parameter required".into(),
-    ))?;
+) -> Response {
+    let token = match params.get("token") {
+        Some(t) => t,
+        None => {
+            let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     // Verify token (but don't consume yet - web app will pass it back in reply_to_request)
-    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    let flow_token = match crate::slack::verify_request_flow_token(&state.config, token) {
+        Ok(ft) => ft,
+        Err(_) => {
+            // Token is invalid or expired
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Compose {
-        return Err(ApiError::Forbidden(
-            "wrong_purpose",
-            "this token is not for composing".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Verify flow exists, user matches, and state is correct
-    let flow = state
-        .backend
-        .get_slack_request_flow(&flow_token.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+        Ok(Some(f)) => f,
+        _ => {
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow.sender_slack_user_id != flow_token.slack_user_id {
-        return Err(ApiError::Forbidden(
-            "wrong_user",
-            "this link is for a different user".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     if flow.state != quantum_share_core::types::SlackRequestState::RecipientReady {
-        return Err(ApiError::BadRequest(
-            "wrong_state",
-            "recipient is not ready yet".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Get the request to retrieve its public key for fingerprinting
-    let record = state
-        .backend
-        .get_request(&flow_token.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let record = match state.backend.get_request(&flow_token.request_id).await {
+        Ok(Some(r)) => r,
+        _ => {
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     // Calculate fingerprint from the recipient's public key
-    let public_key_bytes = quantum_share_core::utils::base64_to_bytes(&record.stored.request.public_key)
-        .map_err(|_| ApiError::internal("invalid public key encoding"))?;
-    let fingerprint = quantum_share_core::fingerprint(&public_key_bytes);
+    let fingerprint = match quantum_share_core::utils::base64_to_bytes(&record.stored.request.public_key) {
+        Ok(bytes) => quantum_share_core::fingerprint(&bytes),
+        Err(_) => {
+            let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     // Redirect with fingerprint in fragment and token in query
     let redirect_url = format!(
         "{}/r/{}#{}?slack_token={}",
         state.public_url, flow_token.request_id, fingerprint, token
     );
-    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+    (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
 
 /// Handle recipient clicking to open secret
 pub async fn open_request<B: Backend + SlackBackend>(
     State(state): State<SlackState<B>>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> Result<Response> {
-    let token = params.get("token").ok_or(ApiError::BadRequest(
-        "missing_token",
-        "token parameter required".into(),
-    ))?;
+) -> Response {
+    let token = match params.get("token") {
+        Some(t) => t,
+        None => {
+            let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     // Verify token (but don't consume yet - web app will pass it back in collect_reply)
-    let flow_token = crate::slack::verify_request_flow_token(&state.config, token)?;
+    let flow_token = match crate::slack::verify_request_flow_token(&state.config, token) {
+        Ok(ft) => ft,
+        Err(_) => {
+            // Token is invalid or expired
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow_token.purpose != crate::slack::RequestTokenPurpose::Open {
-        return Err(ApiError::Forbidden(
-            "wrong_purpose",
-            "this token is not for opening".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Verify flow exists, user matches, and state is correct
-    let flow = state
-        .backend
-        .get_slack_request_flow(&flow_token.request_id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    let flow = match state.backend.get_slack_request_flow(&flow_token.request_id).await {
+        Ok(Some(f)) => f,
+        _ => {
+            let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+            return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
+        }
+    };
 
     if flow.recipient_slack_user_id != flow_token.slack_user_id {
-        return Err(ApiError::Forbidden(
-            "wrong_user",
-            "this link is for a different user".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=invalid", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     if flow.state != quantum_share_core::types::SlackRequestState::SecretReady {
-        return Err(ApiError::BadRequest(
-            "wrong_state",
-            "no secret available yet".into(),
-        ));
+        let redirect_url = format!("{}/expired?reason=expired", state.public_url);
+        return (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response();
     }
 
     // Pass token to web app with request_id - it will include token in collect_reply
@@ -840,7 +866,7 @@ pub async fn open_request<B: Backend + SlackBackend>(
         "{}/requests/{}?slack_token={}",
         state.public_url, flow_token.request_id, token
     );
-    Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
+    (StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

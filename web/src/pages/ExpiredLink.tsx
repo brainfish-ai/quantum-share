@@ -29,8 +29,6 @@ export default function ExpiredLinkPage() {
           </div>
         </div>
 
-        <Heading>{title}</Heading>
-
         <Alert tone="danger">
           {message}
         </Alert>
