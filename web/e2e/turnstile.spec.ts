@@ -56,6 +56,17 @@ test.describe('Turnstile @desktop-only', () => {
     // The slack_context token doesn't need to be valid (server verifies it only on post)
     // We just need to verify that the presence of slack_context causes slack_post_intended to be sent
     
+    // Intercept the create secret API call to capture the secret ID
+    let secretId: string | null = null;
+    await page.route('**/api/secrets', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.id) {
+        secretId = json.id;
+      }
+      await route.fulfill({ response });
+    });
+    
     await page.goto('/?slack_context=mock-token-for-test');
     
     // Fill in a secret
@@ -64,14 +75,11 @@ test.describe('Turnstile @desktop-only', () => {
     // Create the secret
     await page.click('button[type="submit"]');
     
-    // Wait for navigation to the result page or for Slack panel to appear
-    await page.waitForURL(/\/s\/[^#]+#/, { timeout: 10000 });
+    // Wait for the Slack panel to appear (indicates creation success)
+    await page.waitForSelector('button:has-text("Post to channel"), button:has-text("Post to Slack")', { timeout: 10000 });
     
-    // Extract the secret ID from the URL
-    const url = page.url();
-    const match = url.match(/\/s\/([^#]+)#/);
-    expect(match).toBeTruthy();
-    const secretId = match![1];
+    // Verify we captured the secret ID
+    expect(secretId).toBeTruthy();
     
     // Verify the secret's status has requires_human_check: true
     const statusRes = await request.get(`/api/secrets/${secretId}/status`);
