@@ -43,17 +43,20 @@ test.describe('Slack request flow with hooks', () => {
   test('expired link page shows correct messages', async ({ page }) => {
     // Test "invalid" reason
     await page.goto('/expired?reason=invalid');
-    await expect(page.getByRole('heading', { name: 'Invalid link' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('heading', { name: 'Invalid link' }).first()).toBeVisible();
     await expect(page.locator('text=This link is invalid or has been revoked')).toBeVisible();
     
     // Test "used" reason
     await page.goto('/expired?reason=used');
-    await expect(page.getByRole('heading', { name: 'Link already used' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('heading', { name: 'Link already used' }).first()).toBeVisible();
     await expect(page.locator('text=This link has already been used')).toBeVisible();
     
     // Test "expired" reason
     await page.goto('/expired?reason=expired');
-    await expect(page.getByRole('heading', { name: 'Link expired' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('heading', { name: 'Link expired' }).first()).toBeVisible();
     await expect(page.locator('text=This link has expired')).toBeVisible();
   });
 });
