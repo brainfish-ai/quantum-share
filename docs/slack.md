@@ -21,7 +21,9 @@ Quantum Share can be installed as a Slack app, letting teams share secrets secur
 
 ## How it works
 
-1. **Share a secret**: `/qshare` or `/qshare @user` opens the web app in your browser where you encrypt before upload. After creating the one-time link, you can copy it or have the app post it to Slack.
+1. **Share a secret**: `/qshare` or `/qshare @user` opens the web app in your browser where you encrypt before upload. After creating the one-time link, you have two options:
+   - **Post to Slack** (default): The app posts the link to the channel or DM for you. The complete URL including the key fragment passes through Slack and our server in transit (see "Security Note: Posted Links" above).
+   - **Copy link instead**: Copy the link manually and paste it yourself. This way, nothing but your own browser touches the key — it never transits through our server or Slack beyond the ciphertext stored at rest.
 
 2. **Request a secret**: `/qshare request @user` creates a post-quantum request (ML-KEM-768 + X25519). Your browser generates and keeps the private key. The other person's browser encrypts their reply to your public key.
 
@@ -42,6 +44,14 @@ Secrets are encrypted in your browser. Quantum Share stores only ciphertext, and
 - **Workspace bot tokens are encrypted at rest with XChaCha20-Poly1305 authenticated encryption.** When a workspace installs the app via OAuth, the Worker encrypts its bot token before storing it in KV. Each token is bound to its `team_id` as associated data, uses a fresh random nonce, and includes authentication tags that reject any tampering. The token is only decrypted when the app needs to post a message on behalf of that workspace.
 
 - **Request signatures are verified.** Every request from Slack (slash commands, events, OAuth callback) is verified against Slack's signature with a timestamp replay window, so the Worker only acts on requests that came from Slack within the last 5 minutes.
+
+- **Human verification for Slack-posted secrets (Cloudflare Turnstile + on-device bot detection).** Secrets created with `slack_post_intended` require passing a Turnstile challenge before opening. This prevents automated Slack link unfurlers from opening one-time secrets. The web app uses [@brainfish-ai/motorprint](https://www.npmjs.com/package/@brainfish-ai/motorprint) for on-device bot detection: an invisible Turnstile challenge runs by default, escalating to an interactive managed challenge only when bot signals (e.g. `teleportClick`) fire immediately or motion scoring has collected enough evidence (≥4 windows). Once escalated, the challenge stays interactive for the session. This check is fail-closed: if Turnstile isn't configured, the secret returns 403 Forbidden rather than bypassing the check. **Note on licensing**: motorprint's code is MIT-licensed, but its model weights are AGPL-3.0-only. See [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES) for details. Quantum Share uses motorprint as-is without modifying the model weights.
+
+- **No logging of posted links.** When you post a secret link to Slack via "Post to Slack", the Worker never logs the request body, the full link, or any URL fragments. Only generic error codes are logged without exposing user data. This applies to all Slack integration endpoints (`/slack/post`, `/slack/command`, etc.).
+
+- **Slack link unfurling is disabled.** When the app posts a secret link to Slack, it sets `unfurl_links: false` and `unfurl_media: false` in the `chat.postMessage` call. This prevents Slack from fetching and previewing the link, which would open and burn a one-time secret before the recipient sees it.
+
+- **Self-hosted fonts for CSP compliance.** The `/slack` installation page uses self-hosted Geist and Fraunces fonts (served from `/fonts/`) instead of external CDNs, so it complies with the site's Content Security Policy (`font-src 'self'`) without weakening it.
 
 ## What Slack can see
 
@@ -145,15 +155,16 @@ Rotating `SLACK_TOKEN_ENCRYPTION_KEY` requires re-encrypting every stored token 
 
 ## Endpoints
 
-All endpoints verify Slack's request signature and timestamp before processing.
+All endpoints verify Slack's request signature and timestamp before processing (except `/slack/verify` and `/slack/post`, which verify the signed context token instead).
 
 | Path | Purpose |
 | --- | --- |
-| `GET /slack` | Installation page with "Add to Slack" button |
+| `GET /slack` | Installation page with "Add to Slack" button (self-hosted fonts for CSP compliance) |
 | `GET /slack/oauth/callback` | OAuth redirect; exchanges code for access token and stores encrypted bot token |
 | `POST /slack/command` | Handles `/qshare` slash command |
 | `POST /slack/events` | Receives `app_uninstalled` and `tokens_revoked` events; deletes workspace data |
-| `POST /slack/verify` | Verifies and consumes a context token (used by the web app) |
+| `POST /slack/verify` | Verifies a signed context token and returns its workspace/user/target info (used by the web app to show Slack context) |
+| `POST /slack/post` | Posts a secret link to Slack on behalf of a user (verifies and consumes single-use context token, never logs the link) |
 
 ## Uninstalling
 
