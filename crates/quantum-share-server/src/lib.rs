@@ -413,6 +413,8 @@ async fn create_secret<B: Backend>(
         created_at,
         // Only in the indexed metadata, never in the body handed to recipients.
         retrieval_token_hash: None,
+        // Set for Slack-posted secrets to require Turnstile verification
+        requires_human_check: payload.slack_post_intended,
     };
     let stored = StoredSecret {
         encrypted_data: payload.encrypted_data,
@@ -471,8 +473,16 @@ async fn open_secret<B: Backend>(
     State(st): State<AppState<B>>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    addr: Option<Extension<ClientAddr>>,
 ) -> Result<Response> {
-    live_secret(&st.backend, &id, &headers).await?;
+    let meta = live_secret(&st.backend, &id, &headers).await?;
+
+    // Secrets created via Slack require Turnstile verification to prevent automated unfurling
+    if meta.requires_human_check {
+        let ip = client_ip(&st.config, &headers, addr.as_deref());
+        verify_turnstile(&st.backend, &st.config, &headers, &ip).await?;
+    }
+
     let body = st
         .backend
         .open_secret(&id)

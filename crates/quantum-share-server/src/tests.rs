@@ -561,6 +561,7 @@ async fn secrets_stored_before_tokens_still_open() {
         file_size: None,
         created_at: backend.now(),
         retrieval_token_hash: None,
+        requires_human_check: false,
     };
     let mut v1 = classic(false);
     v1.as_object_mut().unwrap().remove("v");
@@ -688,6 +689,109 @@ async fn request_reply_collect() {
     assert_eq!(reply["is_file"], true);
     let (s, _) = call_with(&app, "GET", &format!("/api/requests/{id}"), None, &owner).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn slack_secrets_require_turnstile() {
+    let app = router(MemoryBackend::default(), Config::default());
+
+    // Create a secret marked as slack_post_intended
+    let mut s = new_secret(serde_json::json!({"slack_post_intended": true}));
+    let (status, created_val) = call(&app, "POST", "/api/secrets", Some(s.body.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: CreateSecretResponse = serde_json::from_value(created_val).unwrap();
+
+    // Verify metadata shows requires_human_check
+    let (status, meta_val) = call(
+        &app,
+        "GET",
+        &format!("/api/secrets/{}/meta", created.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let meta: SecretMetadata = serde_json::from_value(meta_val).unwrap();
+    assert!(
+        meta.requires_human_check,
+        "Slack secrets should require human check"
+    );
+
+    // Try to open without Turnstile token - should fail
+    let auth_header = format!("Bearer {}", s.auth);
+    let headers = &[("authorization", auth_header.as_str())];
+    let (status, body) = call_with(
+        &app,
+        "POST",
+        &format!("/api/secrets/{}/open", created.id),
+        None,
+        headers,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "Open should fail without Turnstile"
+    );
+    let error_str = body.to_string();
+    assert!(
+        error_str.contains("turnstile") || error_str.contains("token"),
+        "Error should mention Turnstile or token: {error_str}"
+    );
+
+    // Verify secret not consumed (since open failed)
+    let (status, _) = call_with(
+        &app,
+        "GET",
+        &format!("/api/secrets/{}/meta", created.id),
+        None,
+        headers,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "Secret should still exist after failed open"
+    );
+}
+
+#[tokio::test]
+async fn non_slack_secrets_dont_require_turnstile() {
+    let app = router(MemoryBackend::default(), Config::default());
+
+    // Create a regular secret (slack_post_intended defaults to false)
+    let s = new_secret(serde_json::json!({}));
+    let (status, created_val) = call(&app, "POST", "/api/secrets", Some(s.body.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: CreateSecretResponse = serde_json::from_value(created_val).unwrap();
+
+    // Verify metadata shows requires_human_check = false
+    let auth_header = format!("Bearer {}", s.auth);
+    let headers = &[("authorization", auth_header.as_str())];
+    let (status, meta_val) = call_with(
+        &app,
+        "GET",
+        &format!("/api/secrets/{}/meta", created.id),
+        None,
+        headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let meta: SecretMetadata = serde_json::from_value(meta_val).unwrap();
+    assert!(
+        !meta.requires_human_check,
+        "Non-Slack secrets should not require human check"
+    );
+
+    // Can open without Turnstile token
+    let (status, _) = call_with(
+        &app,
+        "POST",
+        &format!("/api/secrets/{}/open", created.id),
+        None,
+        headers,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "Should open without Turnstile");
 }
 
 #[tokio::test]

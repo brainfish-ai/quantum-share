@@ -103,6 +103,10 @@ pub struct SecretMetadata {
     /// Hash of the retrieval token. Secrets stored before tokens existed have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retrieval_token_hash: Option<String>,
+    /// Whether this secret requires human verification (Turnstile) to open.
+    /// Set for secrets created via Slack to prevent automated unfurling.
+    #[serde(default)]
+    pub requires_human_check: bool,
 }
 
 /// Recipient request for PQC mode

@@ -19,6 +19,10 @@ pub struct CreateSecretRequest {
     pub one_time: bool,
     #[serde(default)]
     pub is_file: bool,
+    /// Whether this secret is being created for posting to Slack (from Slack compose flow).
+    /// Server will mark it as requiring human verification (Turnstile) to open.
+    #[serde(default)]
+    pub slack_post_intended: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
