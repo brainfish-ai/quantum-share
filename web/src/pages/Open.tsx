@@ -141,18 +141,18 @@ function Reveal({ id, unlocked, onOpened }: { id: string; unlocked: Unlocked; on
   // Run motorprint bot detection if human check is required
   useEffect(() => {
     if (!status.requires_human_check) return;
-    let cancelled = false;
-    createBotDetector().then((detector) => {
-      if (cancelled) return;
-      // isBot is a signal, not a hard block; touch devices produce few features
-      setBotDetected(detector.isBot);
+    const detector = createBotDetector({
+      onScore: ({ isBot }) => {
+        // isBot is a signal, not a hard block; touch devices produce few features
+        setBotDetected(isBot);
+      },
     });
     return () => {
-      cancelled = true;
+      detector.stop();
     };
   }, [status.requires_human_check]);
 
-  const siteKey = status.requires_human_check && config?.turnstile ? config.turnstile : null;
+  const siteKey = status.requires_human_check && config?.turnstile_site_key ? config.turnstile_site_key : null;
   const humanCheck = useHumanCheck(siteKey, botDetected);
 
   async function submit(e: FormEvent) {
