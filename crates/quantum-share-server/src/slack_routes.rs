@@ -774,10 +774,22 @@ pub async fn compose_request<B: Backend + SlackBackend>(
         ));
     }
 
-    // Pass token to web app with the request_id - it will include token in reply_to_request
+    // Get the request to retrieve its public key for fingerprinting
+    let record = state
+        .backend
+        .get_request(&flow_token.request_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    // Calculate fingerprint from the recipient's public key
+    let public_key_bytes = quantum_share_core::utils::base64_to_bytes(&record.stored.request.public_key)
+        .map_err(|_| ApiError::internal("invalid public key encoding"))?;
+    let fingerprint = quantum_share_core::fingerprint(&public_key_bytes);
+
+    // Redirect with fingerprint in fragment and token in query
     let redirect_url = format!(
-        "{}/r/{}?slack_token={}",
-        state.public_url, flow_token.request_id, token
+        "{}/r/{}#{}?slack_token={}",
+        state.public_url, flow_token.request_id, fingerprint, token
     );
     Ok((StatusCode::SEE_OTHER, [("Location", redirect_url.as_str())]).into_response())
 }

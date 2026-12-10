@@ -4,7 +4,7 @@ import { Clock, Download, Fingerprint, Trash2, Upload } from 'lucide-react';
 import { api, ApiError, type Expiration, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { decodeText, unpackFile } from '../lib/envelope';
-import { formatTime, groupFingerprint, isEmail, requestLink } from '../lib/format';
+import { formatTime, groupFingerprint, safetyCode, isEmail, requestLink } from '../lib/format';
 import { parseAndClearSlackContext, verifySlackContext, postToSlack, type SlackContext } from '../lib/slack';
 import {
   addRequest,
@@ -93,11 +93,12 @@ function CreateRequest({ onCreated }: { onCreated: (r: StoredRequest) => void })
   const config = useServerConfig();
   const human = useHumanCheck(config?.turnstile_site_key);
   
-  // Extract and clear slack_token from URL
+  // Extract and clear slack_token from URL immediately (before any other state)
   const [slackToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('slack_token');
     if (token) {
+      // Strip slack_token from URL before anything else
       params.delete('slack_token');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
@@ -222,6 +223,7 @@ function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
   const [slackPosted, setSlackPosted] = useState(false);
   const [slackError, setSlackError] = useState<string>();
   const link = requestLink(row.id, row.fingerprint);
+  const safetyCodeValue = safetyCode(row.fingerprint);
 
   // Check for Slack context on mount
   useEffect(() => {
@@ -264,12 +266,19 @@ function CreatedRequest({ row, onDone }: { row: Row; onDone: () => void }) {
             },
           ]}
         />
+        <div className="rounded-md border border-line-strong bg-mono-50 dark:bg-mono-900/20 p-4">
+          <div className="text-sm font-medium text-ink mb-1">Safety code</div>
+          <div className="font-mono text-2xl font-bold text-primary tracking-wider">{safetyCodeValue}</div>
+          <p className="text-xs text-ink-subtle mt-2">
+            The sender will see this same code. If theirs is different, the link was tampered with.
+          </p>
+        </div>
         <CopyField
           label="Request link"
           value={link}
           primary
           testId="request-link"
-          hint="They'll see the same fingerprint. If theirs is different, the link was changed on the way."
+          hint="Share this link with the person who has the secret."
         />
         
         {slackContext && !slackPosted && (

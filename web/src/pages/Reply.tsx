@@ -4,7 +4,7 @@ import { api, ApiError, type RequestStatus } from '../lib/api';
 import { crypto } from '../lib/crypto';
 import { encodeText, packFile } from '../lib/envelope';
 import { forgetFragment, takeFragment } from '../lib/fragment';
-import { formatTime, groupFingerprint } from '../lib/format';
+import { formatTime, groupFingerprint, safetyCode } from '../lib/format';
 import { FileDrop, SecretTextarea } from '../components/SecretInput';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, PageHead, PasswordInput, Spinner } from '../components/ui';
@@ -114,12 +114,14 @@ function ReplyForm({
   const [passphrase, setPassphrase] = useState('');
   const [errors, setErrors] = useState<Partial<Record<'content' | 'passphrase' | 'form', string>>>({});
   const [busy, setBusy] = useState(false);
+  const safetyCodeValue = safetyCode(fingerprint);
   
-  // Extract and clear slack_token from URL
+  // Extract and clear slack_token from URL immediately (before any other state)
   const [slackToken] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const slackTok = params.get('slack_token');
     if (slackTok) {
+      // Strip slack_token from URL before anything else
       params.delete('slack_token');
       const newUrl = `${window.location.pathname}${params.toString() ? '?' + params.toString() : ''}${window.location.hash}`;
       window.history.replaceState({}, '', newUrl);
@@ -171,18 +173,29 @@ function ReplyForm({
         decrypt it. The link accepts one reply and works until {formatTime(status.expires_at)}.
       </PageHead>
 
-      <div className="mt-6" data-testid={`fingerprint-${matches ? 'match' : 'mismatch'}`}>
-        {matches ? (
-          <Alert tone="success" title="Key fingerprint matches">
-            <span className="font-mono">{groupFingerprint(fingerprint)}</span>. If they told you their fingerprint, it
-            should be the same.
-          </Alert>
-        ) : (
-          <Alert tone="danger" title="This link has been changed">
-            The key on the server doesn't match the fingerprint in the link, so sending is turned off. Ask for a new
-            link.
-          </Alert>
+      <div className="mt-6 space-y-4">
+        {slackToken && (
+          <div className="rounded-md border border-line-strong bg-mono-50 dark:bg-mono-900/20 p-4">
+            <div className="text-sm font-medium text-ink mb-1">Safety code</div>
+            <div className="font-mono text-2xl font-bold text-primary tracking-wider">{safetyCodeValue}</div>
+            <p className="text-xs text-ink-subtle mt-2">
+              The recipient should see this same code. If theirs is different, the link was tampered with.
+            </p>
+          </div>
         )}
+        <div data-testid={`fingerprint-${matches ? 'match' : 'mismatch'}`}>
+          {matches ? (
+            <Alert tone="success" title="Key fingerprint matches">
+              <span className="font-mono">{groupFingerprint(fingerprint)}</span>. If they told you their fingerprint, it
+              should be the same.
+            </Alert>
+          ) : (
+            <Alert tone="danger" title="This link has been changed">
+              The key on the server doesn't match the fingerprint in the link, so sending is turned off. Ask for a new
+              link.
+            </Alert>
+          )}
+        </div>
       </div>
 
       <form onSubmit={submit} noValidate className="mt-6 space-y-6">
