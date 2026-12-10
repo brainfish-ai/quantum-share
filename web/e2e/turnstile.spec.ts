@@ -34,7 +34,7 @@ test.describe('Turnstile @desktop-only', () => {
 
     // Try to open without Turnstile token - should fail
     const openRes = await request.post(`/api/secrets/${id}/open`, {
-      headers: { authorization: `Bearer ${secret.auth}` },
+      headers: secret.headers,
     });
     expect(openRes.status()).toBe(403);
     const error = await openRes.json();
@@ -43,7 +43,7 @@ test.describe('Turnstile @desktop-only', () => {
     // With token, should succeed (or fail because Turnstile isn't configured, which is also correct)
     const openWithTokenRes = await request.post(`/api/secrets/${id}/open`, {
       headers: {
-        authorization: `Bearer ${secret.auth}`,
+        ...secret.headers,
         'cf-turnstile-response': 'mock-token',
       },
     });
