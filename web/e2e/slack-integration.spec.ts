@@ -184,9 +184,18 @@ test.describe('Slack request flow full integration', () => {
     // Should show Slack-aware message
     await expect(recipientFinal.page.getByText(/@U123SENDER|sender/)).toBeVisible();
     
-    // Should require human check (Turnstile + motorprint)
-    // Note: In this test environment, Turnstile might not be configured
-    // If configured with test keys, it should pass automatically
+    // Should require human check (Turnstile + motorprint) when configured
+    // Check if Turnstile is configured
+    const configResponse = await fetch(`${API_BASE}/api/config`);
+    const config = await configResponse.json();
+    
+    if (config.turnstile_site_key) {
+      // Turnstile is configured - verify the iframe appears and completes
+      // The always-pass test keys auto-succeed, so we just verify the widget loaded
+      await recipientFinal.page.waitForSelector('iframe[src*="turnstile"]', { timeout: 5000 });
+      // Wait a bit for auto-pass
+      await recipientFinal.page.waitForTimeout(1000);
+    }
     
     // Decrypt
     await recipientFinal.page.getByRole('button', { name: 'Decrypt reply' }).click();
