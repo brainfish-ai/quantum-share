@@ -510,7 +510,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     info!("Connected to Redis");
 
     let backend = RedisBackend {
-        redis,
+        redis: redis.clone(),
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()?,
@@ -527,7 +527,35 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         warn!("{warning}");
     }
 
-    let mut app = router(backend, config, None).layer(axum::middleware::from_fn(client_addr));
+    // Load Slack configuration if env vars are set
+    let slack_config = match (
+        std::env::var("SLACK_CLIENT_ID").ok(),
+        std::env::var("SLACK_CLIENT_SECRET").ok(),
+        std::env::var("SLACK_SIGNING_SECRET").ok(),
+        std::env::var("SLACK_TOKEN_ENCRYPTION_KEY").ok(),
+    ) {
+        (
+            Some(client_id),
+            Some(client_secret),
+            Some(signing_secret),
+            Some(token_encryption_key),
+        ) => {
+            info!("Slack integration enabled");
+            Some(quantum_share_server::slack::SlackConfig {
+                client_id,
+                client_secret,
+                signing_secret,
+                token_encryption_key,
+            })
+        }
+        _ => {
+            info!("Slack integration disabled (missing env vars)");
+            None
+        }
+    };
+
+    let mut app = router(backend.clone(), config, slack_config.clone())
+        .layer(axum::middleware::from_fn(client_addr));
 
     // Same-origin by default. Set CORS_ALLOW_ORIGIN only when the web app is served elsewhere.
     if let Ok(origin) = std::env::var("CORS_ALLOW_ORIGIN") {
@@ -550,6 +578,36 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(3000);
     let addr = format!("0.0.0.0:{}", port);
     info!("Server listening on {}", addr);
+
+    // Spawn nudge and expiry sweep task if Slack is configured
+    if let Some(slack_cfg) = slack_config {
+        let backend_clone = backend.clone();
+        let public_url =
+            std::env::var("PUBLIC_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{}", port));
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(300)); // 5 minutes
+            loop {
+                interval.tick().await;
+                match quantum_share_server::slack_nudges::process_nudges(
+                    &backend_clone,
+                    &slack_cfg,
+                    &public_url,
+                )
+                .await
+                {
+                    Ok(count) => {
+                        if count > 0 {
+                            info!("Processed {} Slack nudges", count);
+                        }
+                    }
+                    Err(e) => {
+                        warn!("Failed to process Slack nudges: {:?}", e);
+                    }
+                }
+            }
+        });
+        info!("Slack nudge task started (5 minute interval)");
+    }
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(
