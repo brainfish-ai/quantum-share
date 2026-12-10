@@ -52,19 +52,25 @@ test.describe('Turnstile @desktop-only', () => {
   });
 
   test('Creating secret with Slack context sets requires_human_check', async ({ page, request }) => {
-    // This test drives the REAL compose UI from /?slack_context=<token>
-    // The slack_context token doesn't need to be valid (server verifies it only on post)
-    // We just need to verify that the presence of slack_context causes slack_post_intended to be sent
+    // This test verifies that the presence of slack_context causes slack_post_intended to be sent
+    // and that the server sets requires_human_check on the created secret.
+    // We don't depend on the Slack panel rendering (which requires a valid token).
     
-    // Intercept the create secret API call to capture the secret ID
+    // Intercept the create secret API call to verify slack_post_intended is sent and capture the response
+    let createRequestBody: any = null;
     let secretId: string | null = null;
     await page.route('**/api/secrets', async (route) => {
-      const response = await route.fetch();
-      const json = await response.json();
-      if (json.id) {
-        secretId = json.id;
+      if (route.request().method() === 'POST') {
+        createRequestBody = await route.request().postDataJSON();
+        const response = await route.fetch();
+        const json = await response.json();
+        if (json.id) {
+          secretId = json.id;
+        }
+        await route.fulfill({ response });
+      } else {
+        await route.continue();
       }
-      await route.fulfill({ response });
     });
     
     await page.goto('/?slack_context=mock-token-for-test');
@@ -75,8 +81,12 @@ test.describe('Turnstile @desktop-only', () => {
     // Create the secret
     await page.click('button[type="submit"]');
     
-    // Wait for the Slack panel to appear (indicates creation success)
-    await page.waitForSelector('button:has-text("Post to channel"), button:has-text("Post to Slack")', { timeout: 10000 });
+    // Wait for creation to complete by checking that we captured the request
+    await page.waitForFunction(() => document.querySelector('button[type="submit"]')?.textContent !== 'Create secret', { timeout: 10000 });
+    
+    // Verify the create request included slack_post_intended: true
+    expect(createRequestBody).toBeTruthy();
+    expect(createRequestBody.slack_post_intended).toBe(true);
     
     // Verify we captured the secret ID
     expect(secretId).toBeTruthy();
