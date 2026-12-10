@@ -68,8 +68,9 @@ async fn send_nudge(bot_token: &str, channel: &str, thread_ts: &str, text: &str)
 /// Process nudges for flows that need them
 pub async fn process_nudges<B: Backend + SlackBackend>(
     backend: &B,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     slack_config: &crate::slack::SlackConfig,
-    public_url: &str,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] public_url: &str,
 ) -> Result<usize> {
     let now = backend.now();
     let flows = backend.find_slack_flows_needing_nudge(now, 50).await?;
@@ -79,7 +80,10 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
     }
 
     debug!("Processing {} nudges", flows.len());
+    #[cfg(not(target_arch = "wasm32"))]
     let mut sent = 0;
+    #[cfg(target_arch = "wasm32")]
+    let sent = 0;
 
     for flow in flows {
         // Check if flow has expired while in SecretReady state

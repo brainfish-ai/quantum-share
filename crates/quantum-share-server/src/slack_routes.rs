@@ -292,18 +292,18 @@ pub async fn slash_command<B: Backend + SlackBackend>(
 
         state.backend.put_slack_request_flow(&flow).await?;
 
-        // Create token for recipient's "Receive securely" button (expires with the flow)
-        let receive_token = crate::slack::sign_request_flow_token(
-            &state.config,
-            &request_id,
-            &command.team_id,
-            &recipient_user_id,
-            crate::slack::RequestTokenPurpose::Receive,
-            expiry_secs,
-        )?;
         // Send DM to recipient
         #[cfg(not(target_arch = "wasm32"))]
         {
+            // Create token for recipient's "Receive securely" button (expires with the flow)
+            let receive_token = crate::slack::sign_request_flow_token(
+                &state.config,
+                &request_id,
+                &command.team_id,
+                &recipient_user_id,
+                crate::slack::RequestTokenPurpose::Receive,
+                expiry_secs,
+            )?;
             let receive_url = format!(
                 "{}/request/receive?token={}",
                 state.public_url, receive_token
