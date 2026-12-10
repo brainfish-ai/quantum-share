@@ -426,6 +426,7 @@ mod request_flow_tests {
             sender_dm_channel: None,
             sender_dm_ts: None,
             nudge_due_at: None,
+            nudged: false,
         };
         backend.put_slack_request_flow(&flow).await.unwrap();
 
