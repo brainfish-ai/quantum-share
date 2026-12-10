@@ -16,6 +16,7 @@ mod tests {
             signing_secret: "test_signing_secret".to_string(),
             token_encryption_key:
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            api_base_url: "https://slack.com/api".to_string(),
         }
     }
 

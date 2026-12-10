@@ -38,6 +38,8 @@ pub struct SlackConfig {
     pub signing_secret: String,
     /// Encryption key for workspace tokens at rest (32 bytes, hex-encoded)
     pub token_encryption_key: String,
+    /// Slack API base URL (default: https://slack.com/api, configurable for testing)
+    pub api_base_url: String,
 }
 
 /// Stored metadata about an installed workspace

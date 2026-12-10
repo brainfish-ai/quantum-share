@@ -332,41 +332,88 @@ function Result({ created, onReset }: { created: Created; onReset: () => void })
                 </span>
               </div>
 
-              {/* Primary action: Post to Slack */}
-              <button
-                type="button"
-                className="btn-primary w-full mb-3"
-                onClick={handlePostToSlack}
-                disabled={slackPosting}
-              >
-                {slackPosting ? (
-                  <Spinner label="Posting" />
-                ) : slackContext.context.target ? (
-                  slackContext.context.target.startsWith('C') ? (
-                    'Post to channel'
-                  ) : (
-                    'Send DM'
-                  )
-                ) : (
-                  'Post to Slack'
-                )}
-              </button>
-
-              {/* Secondary action: Copy link instead */}
-              <CopyField label="Or copy link instead" value={full} />
-
-              {/* Info about key transit */}
-              <Alert tone="info" title="What happens when you post">
-                The link, including its key, goes through Slack and our server on its way to the channel. We never
-                store or log it. Choose "Copy link instead" if you'd rather nothing but your own browser touch the key.
-              </Alert>
-
-              {slackError && (
-                <div className="mt-3">
-                  <Alert tone="danger" title="Failed to post">
-                    {slackError}
+              {/* When targeting a user DM: prioritize request flow */}
+              {slackContext.context.target && !slackContext.context.target.startsWith('C') ? (
+                <>
+                  <Alert tone="info" title="Send to a Slack user securely">
+                    Use <code className="rounded bg-surface px-1.5 py-0.5 text-xs font-mono">/qshare @user</code> in Slack
+                    to have them share securely via the request flow. The recipient generates the encryption key, so it never
+                    passes through our server.
                   </Alert>
-                </div>
+
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      className="btn-ghost -ml-3"
+                      aria-expanded={separate}
+                      aria-controls="share-link-anyway"
+                      onClick={() => setSeparate((v) => !v)}
+                    >
+                      Or share a link instead
+                      <ChevronDown aria-hidden className={`size-4 transition-transform duration-150 ${separate ? 'rotate-180' : ''}`} />
+                    </button>
+                    {separate && (
+                      <div id="share-link-anyway" className="mt-3 space-y-4 rounded-md border border-line p-4">
+                        <button
+                          type="button"
+                          className="btn-secondary w-full"
+                          onClick={handlePostToSlack}
+                          disabled={slackPosting}
+                        >
+                          {slackPosting ? <Spinner label="Posting" /> : 'Send DM'}
+                        </button>
+
+                        <CopyField label="Or copy link" value={full} />
+
+                        <Alert tone="warning" title="The key goes through Slack and our server">
+                          The link, including its key, passes through Slack and our server on its way to the DM. We never
+                          store or log it, but the request flow is more secure for user-to-user sharing.
+                        </Alert>
+
+                        {slackError && (
+                          <Alert tone="danger" title="Failed to post">
+                            {slackError}
+                          </Alert>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Primary action: Post to Slack (for channels) */}
+                  <button
+                    type="button"
+                    className="btn-primary w-full mb-3"
+                    onClick={handlePostToSlack}
+                    disabled={slackPosting}
+                  >
+                    {slackPosting ? (
+                      <Spinner label="Posting" />
+                    ) : slackContext.context.target ? (
+                      'Post to channel'
+                    ) : (
+                      'Post to Slack'
+                    )}
+                  </button>
+
+                  {/* Secondary action: Copy link instead */}
+                  <CopyField label="Or copy link instead" value={full} />
+
+                  {/* Info about key transit */}
+                  <Alert tone="info" title="What happens when you post">
+                    The link, including its key, goes through Slack and our server on its way to the channel. We never
+                    store or log it. Choose "Copy link instead" if you'd rather nothing but your own browser touch the key.
+                  </Alert>
+
+                  {slackError && (
+                    <div className="mt-3">
+                      <Alert tone="danger" title="Failed to post">
+                        {slackError}
+                      </Alert>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

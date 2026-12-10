@@ -29,6 +29,7 @@ fn test_slack_config() -> SlackConfig {
         signing_secret: "test_signing_secret_long_enough_for_hmac".to_string(),
         token_encryption_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             .to_string(),
+        api_base_url: "https://slack.com/api".to_string(),
     }
 }
 

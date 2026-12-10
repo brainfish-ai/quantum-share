@@ -86,11 +86,14 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             Some(token_encryption_key),
         ) => {
             info!("Slack integration enabled");
+            let api_base_url = std::env::var("SLACK_API_BASE_URL")
+                .unwrap_or_else(|_| "https://slack.com/api".to_string());
             Some(quantum_share_server::slack::SlackConfig {
                 client_id,
                 client_secret,
                 signing_secret,
                 token_encryption_key,
+                api_base_url,
             })
         }
         _ => {

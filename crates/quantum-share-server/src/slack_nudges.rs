@@ -33,10 +33,10 @@ struct NudgeResponse {
 
 /// Send one nudge to a Slack user in a DM thread
 #[cfg(not(target_arch = "wasm32"))]
-async fn send_nudge(bot_token: &str, channel: &str, thread_ts: &str, text: &str) -> Result<()> {
+async fn send_nudge(bot_token: &str, channel: &str, thread_ts: &str, text: &str, api_base_url: &str) -> Result<()> {
     let client = reqwest::Client::new();
     let response: NudgeResponse = client
-        .post("https://slack.com/api/chat.postMessage")
+        .post(format!("{}/chat.postMessage", api_base_url))
         .header("Authorization", format!("Bearer {}", bot_token))
         .header("Content-Type", "application/json; charset=utf-8")
         .json(&NudgeMessage {
@@ -124,6 +124,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                                     "Your secret for <@{}> expired unopened",
                                     flow.recipient_slack_user_id
                                 ),
+                                &slack_config.api_base_url,
                             )
                             .await;
                         }
@@ -201,6 +202,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                             channel,
                             ts,
                             "👋 Reminder: Click the button above to securely receive your secret.",
+                            &slack_config.api_base_url,
                         )
                         .await
                     } else {
@@ -244,6 +246,7 @@ pub async fn process_nudges<B: Backend + SlackBackend>(
                                 "👋 Reminder: Your secret is ready. Click here to view: {}",
                                 open_url
                             ),
+                            &slack_config.api_base_url,
                         )
                         .await
                     } else {

@@ -709,6 +709,7 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
                         ),
                         "Send secret",
                         &compose_url,
+                        &slack_cfg.api_base_url,
                     )
                     .await
                     {
@@ -909,6 +910,7 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                                 &format!("<@{}> sent you a secret", flow.sender_slack_user_id),
                                 "Open secret",
                                 &open_url,
+                                &slack_cfg.api_base_url,
                             )
                             .await;
                         }
@@ -1071,6 +1073,7 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
                                     "{}/requests",
                                     st.config.public_url.as_deref().unwrap_or("")
                                 ),
+                                &slack_cfg.api_base_url,
                             )
                             .await;
                         }

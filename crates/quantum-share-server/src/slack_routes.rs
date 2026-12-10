@@ -345,6 +345,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
                 ),
                 "Receive securely",
                 &receive_url,
+                &state.config.api_base_url,
             )
             .await?;
 
@@ -881,6 +882,7 @@ pub async fn send_slack_dm(
     text: &str,
     button_text: &str,
     button_url: &str,
+    api_base_url: &str,
 ) -> Result<(String, String)> {
     let client = reqwest::Client::new();
 
@@ -902,7 +904,7 @@ pub async fn send_slack_dm(
     }
 
     let response: BlockMessageResponse = client
-        .post("https://slack.com/api/chat.postMessage")
+        .post(format!("{}/chat.postMessage", api_base_url))
         .header("Authorization", format!("Bearer {}", bot_token))
         .header("Content-Type", "application/json; charset=utf-8")
         .json(&BlockMessage {
