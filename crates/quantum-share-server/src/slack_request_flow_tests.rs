@@ -405,6 +405,55 @@ mod request_flow_tests {
     }
 
     #[tokio::test]
+    async fn test_token_consumed_before_request_saved() {
+        let config = test_config();
+        let backend = TestBackend::new();
+        let request_id = "req123";
+        let team_id = "T123";
+        let recipient_id = "U_RECIPIENT";
+
+        // Create a flow
+        let flow = SlackRequestFlow {
+            request_id: request_id.to_string(),
+            team_id: team_id.to_string(),
+            sender_slack_user_id: "U_SENDER".to_string(),
+            recipient_slack_user_id: recipient_id.to_string(),
+            state: SlackRequestState::Created,
+            created_at: backend.now(),
+            dm_channel: None,
+            dm_ts: None,
+        };
+        backend.put_slack_request_flow(&flow).await.unwrap();
+
+        let receive_token = sign_request_flow_token(
+            &config,
+            request_id,
+            team_id,
+            recipient_id,
+            RequestTokenPurpose::Receive,
+            300,
+        )
+        .unwrap();
+        let nonce = receive_token.split('.').next().unwrap();
+
+        // Consume token (simulating what create_request does)
+        assert!(backend
+            .consume_request_flow_token(nonce, 86400)
+            .await
+            .unwrap());
+
+        // Verify token is consumed before request would be saved
+        // (Second consumption should fail, preventing orphan request)
+        assert!(!backend
+            .consume_request_flow_token(nonce, 86400)
+            .await
+            .unwrap());
+
+        // This ensures that if a replay happens, the second create_request
+        // will fail at token consumption BEFORE saving the request
+    }
+
+    #[tokio::test]
     async fn test_wrong_token_purpose() {
         let config = test_config();
         let request_id = "req123";

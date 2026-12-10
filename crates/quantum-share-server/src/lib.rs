@@ -647,6 +647,24 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
     };
 
     let created_at = st.backend.now();
+    // Consume slack token BEFORE saving request (prevents orphans on replay)
+    if let Some(ref flow_token) = slack_flow_token {
+        if st.slack_config.is_some() {
+            // Consume token atomically (24 hour TTL)
+            if !st
+                .backend
+                .consume_request_flow_token(&flow_token.nonce, 86_400)
+                .await?
+            {
+                // Token already consumed
+                return Err(ApiError::Forbidden(
+                    "token_used",
+                    "this Slack token has already been used".into(),
+                ));
+            }
+        }
+    }
+
     let stored = StoredRequest {
         request: RecipientRequest {
             request_id: id.clone(),
@@ -662,21 +680,9 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
     st.backend.put_request(&stored, notify_email).await?;
     debug!(ttl, "created request");
 
-    // Consume slack token and update flow state if present
+    // Update flow state if Slack token was present
     if let Some(flow_token) = slack_flow_token {
-        if let Some(slack_cfg) = &st.slack_config {
-            // Consume token atomically (24 hour TTL)
-            if !st
-                .backend
-                .consume_request_flow_token(&flow_token.nonce, 86_400)
-                .await?
-            {
-                // Token already consumed
-                return Err(ApiError::Forbidden(
-                    "token_used",
-                    "this Slack token has already been used".into(),
-                ));
-            }
+        if st.slack_config.is_some() {
 
             // Update flow state: Created -> RecipientReady
             let updated = st

@@ -710,18 +710,19 @@ pub async fn post_to_slack<B: Backend + SlackBackend>(
 ) -> Response {
     #[cfg(not(target_arch = "wasm32"))]
     {
+        let api_base_url = state.config.api_base_url.clone();
         match post_to_slack_shared(state, payload).await {
             Ok(ctx) => {
                 let channel = if let Some(ch) = ctx.channel {
                     ch
                 } else {
-                    match open_dm(&ctx.bot_token, &ctx.user_id).await {
+                    match open_dm(&ctx.bot_token, &ctx.user_id, &api_base_url).await {
                         Ok(ch) => ch,
                         Err(e) => return e.into_response(),
                     }
                 };
 
-                match post_message(&ctx.bot_token, &channel, &ctx.link).await {
+                match post_message(&ctx.bot_token, &channel, &ctx.link, &api_base_url).await {
                     Ok(()) => StatusCode::OK.into_response(),
                     Err(e) => e.into_response(),
                 }
@@ -738,10 +739,10 @@ pub async fn post_to_slack<B: Backend + SlackBackend>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn open_dm(bot_token: &str, user_id: &str) -> Result<String> {
+async fn open_dm(bot_token: &str, user_id: &str, api_base_url: &str) -> Result<String> {
     let client = reqwest::Client::new();
     let response: SlackConversationOpenResponse = client
-        .post("https://slack.com/api/conversations.open")
+        .post(format!("{}/conversations.open", api_base_url))
         .header("Authorization", format!("Bearer {}", bot_token))
         .header("Content-Type", "application/json; charset=utf-8")
         .json(&serde_json::json!({ "users": user_id }))
@@ -766,10 +767,10 @@ async fn open_dm(bot_token: &str, user_id: &str) -> Result<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn post_message(bot_token: &str, channel: &str, text: &str) -> Result<()> {
+async fn post_message(bot_token: &str, channel: &str, text: &str, api_base_url: &str) -> Result<()> {
     let client = reqwest::Client::new();
     let response: SlackPostMessageResponse = client
-        .post("https://slack.com/api/chat.postMessage")
+        .post(format!("{}/chat.postMessage", api_base_url))
         .header("Authorization", format!("Bearer {}", bot_token))
         .header("Content-Type", "application/json; charset=utf-8")
         .json(&SlackPostMessageRequest {
