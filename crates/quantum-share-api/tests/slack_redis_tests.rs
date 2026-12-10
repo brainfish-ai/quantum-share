@@ -27,8 +27,8 @@ fn test_slack_config() -> SlackConfig {
         client_id: "test_client".to_string(),
         client_secret: "test_secret".to_string(),
         signing_secret: "test_signing_secret_long_enough_for_hmac".to_string(),
-        token_encryption_key:
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        token_encryption_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .to_string(),
     }
 }
 
@@ -81,16 +81,10 @@ async fn test_context_token_replay_rejected() {
     let backend = create_redis_backend(redis, 0, 0);
 
     // First use succeeds
-    assert!(backend
-        .mark_context_token_used("test_nonce")
-        .await
-        .unwrap());
+    assert!(backend.mark_context_token_used("test_nonce").await.unwrap());
 
     // Replay is rejected
-    assert!(!backend
-        .mark_context_token_used("test_nonce")
-        .await
-        .unwrap());
+    assert!(!backend.mark_context_token_used("test_nonce").await.unwrap());
 }
 
 #[tokio::test]
