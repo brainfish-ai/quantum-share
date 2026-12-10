@@ -53,27 +53,38 @@ test.describe('Turnstile @desktop-only', () => {
 
   test('Creating secret with slack_post_intended sets requires_human_check', async ({ request }) => {
     // This test verifies that when slack_post_intended is sent in the create request,
-    // the server sets requires_human_check on the created secret.
+    // the server sets requires_human_check, which enforces Turnstile verification on open.
     
-    // Create a secret with slack_post_intended: true
-    const secret = rawSecret();
-    const createRes = await request.post('/api/secrets', {
-      data: { ...secret.body, slack_post_intended: true },
+    // Create a secret WITHOUT slack_post_intended
+    const secretWithout = rawSecret();
+    const createWithoutRes = await request.post('/api/secrets', {
+      data: secretWithout.body,
       headers: { 'cf-turnstile-response': 'mock-token-for-create' },
     });
-    expect(createRes.ok()).toBeTruthy();
-    const { id } = await createRes.json();
+    expect(createWithoutRes.ok()).toBeTruthy();
+    const { id: idWithout } = await createWithoutRes.json();
     
-    // Verify the secret's status has requires_human_check: true
-    // The status endpoint requires the retrieval token (same as opening)
-    const statusRes = await request.get(`/api/secrets/${id}/status`, {
-      headers: secret.headers,
+    // Should open without Turnstile (no requires_human_check)
+    const openWithoutRes = await request.post(`/api/secrets/${idWithout}/open`, {
+      headers: secretWithout.headers,
     });
-    if (!statusRes.ok()) {
-      const errorBody = await statusRes.text();
-      throw new Error(`status failed with ${statusRes.status()}: ${errorBody}`);
-    }
-    const status = await statusRes.json();
-    expect(status.requires_human_check).toBe(true);
+    expect(openWithoutRes.ok()).toBeTruthy();
+    
+    // Create a secret WITH slack_post_intended
+    const secretWith = rawSecret();
+    const createWithRes = await request.post('/api/secrets', {
+      data: { ...secretWith.body, slack_post_intended: true },
+      headers: { 'cf-turnstile-response': 'mock-token-for-create' },
+    });
+    expect(createWithRes.ok()).toBeTruthy();
+    const { id: idWith } = await createWithRes.json();
+    
+    // Should require Turnstile to open (has requires_human_check)
+    const openWithRes = await request.post(`/api/secrets/${idWith}/open`, {
+      headers: secretWith.headers,
+    });
+    expect(openWithRes.status()).toBe(403);
+    const error = await openWithRes.json();
+    expect(error.error).toMatch(/turnstile/i);
   });
 });
