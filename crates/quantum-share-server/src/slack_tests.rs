@@ -708,7 +708,7 @@ mod tests {
         // This test documents that the /slack install page complies with production CSP:
         // - style-src 'self': no inline <style> blocks, no style= attributes
         // - font-src 'self': no external fonts (Google Fonts, etc.)
-        
+
         // The HTML template is in slack_routes.rs install_page()
         // Manual verification at build time confirms:
         // 1. Uses <link rel="stylesheet" href="/slack-install.css"> (external CSS, same-origin)
@@ -716,12 +716,12 @@ mod tests {
         // 3. No style= attributes
         // 4. No Google Fonts or other external font requests
         // 5. System font stack with Georgia fallback
-        
+
         // The actual verification happens by:
         // 1. Reading the template source in slack_routes.rs
         // 2. Checking that slack-install.css exists at web/public/slack-install.css
         // 3. Running the app locally and verifying no CSP violations in browser console
-        
+
         // This test passes if compilation succeeds, documenting the CSP compliance requirement.
     }
 
