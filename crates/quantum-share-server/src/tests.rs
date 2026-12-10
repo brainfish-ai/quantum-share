@@ -262,6 +262,35 @@ impl Backend for MemoryBackend {
     }
 }
 
+impl crate::slack::router_support::SlackBackend for MemoryBackend {
+    async fn put_workspace_install(&self, _install: &crate::slack::WorkspaceInstall) -> Result<()> {
+        Ok(())
+    }
+
+    async fn get_workspace_install(
+        &self,
+        _team_id: &str,
+    ) -> Result<Option<crate::slack::WorkspaceInstall>> {
+        Ok(None)
+    }
+
+    async fn delete_workspace_install(&self, _team_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn mark_context_token_used(&self, _nonce: &str) -> Result<bool> {
+        Ok(true)
+    }
+
+    async fn put_oauth_state(&self, _state: &str, _ttl_secs: i64) -> Result<()> {
+        Ok(())
+    }
+
+    async fn verify_oauth_state(&self, _state: &str) -> Result<bool> {
+        Ok(true)
+    }
+}
+
 fn email_config() -> Config {
     Config {
         public_url: Some("https://share.example.com".into()),
@@ -463,7 +492,7 @@ fn config_needs_public_url_for_email() {
 
 #[tokio::test]
 async fn one_time_secret_opens_once() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let secret = create_secret(&app, serde_json::json!({})).await;
     let id = &secret.id;
     let auth = [("authorization", secret.auth.as_str())];
@@ -508,7 +537,7 @@ async fn one_time_secret_opens_once() {
 
 #[tokio::test]
 async fn secrets_need_their_retrieval_token() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let secret = create_secret(&app, serde_json::json!({})).await;
     let id = &secret.id;
     let wrong = format!("Bearer {}", bytes_to_base64(&[8u8; 32]));
@@ -542,7 +571,7 @@ async fn secrets_need_their_retrieval_token() {
 
 #[tokio::test]
 async fn concurrent_opens_of_a_one_time_secret_succeed_once() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let secret = create_secret(&app, serde_json::json!({ "one_time": true })).await;
     let uri = format!("/api/secrets/{}/open", secret.id);
     let opens = (0..25).map(|_| {
@@ -568,7 +597,7 @@ async fn concurrent_opens_of_a_one_time_secret_succeed_once() {
 
 #[tokio::test]
 async fn multi_view_secret_and_validation() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let secret = create_secret(
         &app,
         serde_json::json!({
@@ -606,7 +635,7 @@ async fn multi_view_secret_and_validation() {
 
 #[tokio::test]
 async fn create_checks_ids_tokens_and_format() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let secret = create_secret(&app, serde_json::json!({})).await;
 
     // The same id again.
@@ -652,7 +681,7 @@ async fn create_checks_ids_tokens_and_format() {
 #[tokio::test]
 async fn secrets_stored_before_tokens_still_open() {
     let backend = MemoryBackend::default();
-    let app = router(backend.clone(), Config::default());
+    let app = router(backend.clone(), Config::default(), None);
     let id = generate_id().unwrap();
     let meta = SecretMetadata {
         id: id.clone(),
@@ -684,7 +713,7 @@ async fn secrets_stored_before_tokens_still_open() {
 
 #[tokio::test]
 async fn request_reply_collect() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let r = create_request(&app, serde_json::json!({})).await;
     let id = &r.id;
     let owner = [("authorization", r.owner.as_str())];
@@ -797,7 +826,7 @@ async fn request_reply_collect() {
 
 #[tokio::test]
 async fn slack_secrets_require_turnstile() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
 
     // Create a secret marked as slack_post_intended
     let s = new_secret(serde_json::json!({"slack_post_intended": true}));
@@ -860,7 +889,7 @@ async fn slack_secrets_require_turnstile() {
 
 #[tokio::test]
 async fn non_slack_secrets_dont_require_turnstile() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
 
     // Create a regular secret (slack_post_intended defaults to false)
     let s = new_secret(serde_json::json!({}));
@@ -899,7 +928,7 @@ async fn non_slack_secrets_dont_require_turnstile() {
 
 #[tokio::test]
 async fn create_request_checks_key_and_format() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let (mut low_order, _, _) = request_body(serde_json::json!({}));
     let mut pk =
         quantum_share_core::base64_to_bytes(low_order["public_key"].as_str().unwrap()).unwrap();
@@ -935,7 +964,7 @@ async fn create_request_checks_key_and_format() {
 #[tokio::test]
 async fn requests_from_before_v2_can_be_collected_but_not_answered() {
     let backend = MemoryBackend::default();
-    let app = router(backend.clone(), Config::default());
+    let app = router(backend.clone(), Config::default(), None);
     let id = generate_id().unwrap();
     let legacy: StoredRequest = serde_json::from_value(serde_json::json!({
         "request": {
@@ -982,7 +1011,7 @@ async fn requests_from_before_v2_can_be_collected_but_not_answered() {
 
 #[tokio::test]
 async fn email_is_unavailable_without_config() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let (_, config) = call(&app, "GET", "/api/config", None).await;
     assert_eq!(config["email"], false);
     assert_eq!(config["public_url"], serde_json::Value::Null);
@@ -1005,7 +1034,7 @@ async fn email_is_unavailable_without_config() {
 #[tokio::test]
 async fn emailed_link_has_no_key_unless_asked() {
     let backend = MemoryBackend::default();
-    let app = router(backend.clone(), email_config());
+    let app = router(backend.clone(), email_config(), None);
     let (_, config) = call(&app, "GET", "/api/config", None).await;
     assert_eq!(config["email"], true);
     assert_eq!(
@@ -1130,7 +1159,7 @@ async fn emailed_link_has_no_key_unless_asked() {
 #[tokio::test]
 async fn reply_notifies_the_requester_once() {
     let backend = MemoryBackend::default();
-    let app = router(backend.clone(), email_config());
+    let app = router(backend.clone(), email_config(), None);
     let r = create_request(
         &app,
         serde_json::json!({ "notify_email": "me@example.com" }),
@@ -1163,7 +1192,7 @@ async fn rate_limit_and_turnstile() {
         rate_limit: Some(1),
         ..Default::default()
     };
-    let app = router(backend, Config::default());
+    let app = router(backend, Config::default(), None);
     let (s, _) = call(
         &app,
         "POST",
@@ -1189,7 +1218,7 @@ async fn rate_limit_and_turnstile() {
         }),
         ..Config::default()
     };
-    let refusing = router(MemoryBackend::default(), config.clone());
+    let refusing = router(MemoryBackend::default(), config.clone(), None);
     let (_, c) = call(&refusing, "GET", "/api/config", None).await;
     assert_eq!(c["turnstile_site_key"], "site");
     let body = new_secret(serde_json::json!({})).body;
@@ -1212,6 +1241,7 @@ async fn rate_limit_and_turnstile() {
             ..Default::default()
         },
         config,
+        None,
     );
     let (s, _) = call_with(
         &passing,
@@ -1226,7 +1256,7 @@ async fn rate_limit_and_turnstile() {
 
 #[tokio::test]
 async fn api_responses_are_not_cached_or_indexed() {
-    let app = router(MemoryBackend::default(), Config::default());
+    let app = router(MemoryBackend::default(), Config::default(), None);
     let res = app
         .oneshot(
             Request::get("/api/secrets/nope")

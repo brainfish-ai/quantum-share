@@ -420,7 +420,7 @@ impl DurableObject for SlackFlowsObject {
                 // We iterate through keys, filter by prefix, and get each flow
                 let all_entries = storage.list().await?;
                 let keys_iter = all_entries.keys();
-                
+
                 let mut flows: Vec<SlackRequestFlow> = vec![];
                 loop {
                     let next = keys_iter.next()?;
@@ -438,7 +438,7 @@ impl DurableObject for SlackFlowsObject {
                         Some(f) => f,
                         None => continue,
                     };
-                    
+
                     // Apply filters
                     if flow.nudged {
                         continue;

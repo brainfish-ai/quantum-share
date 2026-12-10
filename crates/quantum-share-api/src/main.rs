@@ -413,6 +413,42 @@ impl Backend for RedisBackend {
     }
 }
 
+impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend {
+    async fn put_workspace_install(
+        &self,
+        _install: &quantum_share_server::slack::WorkspaceInstall,
+    ) -> quantum_share_server::backend::Result<()> {
+        Ok(())
+    }
+    
+    async fn get_workspace_install(
+        &self,
+        _team_id: &str,
+    ) -> quantum_share_server::backend::Result<Option<quantum_share_server::slack::WorkspaceInstall>> {
+        Ok(None)
+    }
+    
+    async fn delete_workspace_install(&self, _team_id: &str) -> quantum_share_server::backend::Result<()> {
+        Ok(())
+    }
+    
+    async fn mark_context_token_used(&self, _nonce: &str) -> quantum_share_server::backend::Result<bool> {
+        Ok(true)
+    }
+    
+    async fn put_oauth_state(
+        &self,
+        _state: &str,
+        _ttl_secs: i64,
+    ) -> quantum_share_server::backend::Result<()> {
+        Ok(())
+    }
+    
+    async fn verify_oauth_state(&self, _state: &str) -> quantum_share_server::backend::Result<bool> {
+        Ok(true)
+    }
+}
+
 struct EnvSettings;
 
 impl Settings for EnvSettings {
@@ -476,7 +512,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         warn!("{warning}");
     }
 
-    let mut app = router(backend, config, None).layer(axum::middleware::from_fn(client_addr));
+    let mut app = router(backend, config).layer(axum::middleware::from_fn(client_addr));
 
     // Same-origin by default. Set CORS_ALLOW_ORIGIN only when the web app is served elsewhere.
     if let Ok(origin) = std::env::var("CORS_ALLOW_ORIGIN") {

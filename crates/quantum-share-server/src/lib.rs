@@ -671,7 +671,11 @@ async fn create_request<B: Backend + slack::router_support::SlackBackend>(
                                     st.config.public_url.as_deref().unwrap_or(""),
                                     compose_token
                                 );
-                                let bot_token = slack::decrypt_token(&install.encrypted_bot_token, &flow.team_id, &slack_cfg.token_encryption_key)?;
+                                let bot_token = slack::decrypt_token(
+                                    &install.encrypted_bot_token,
+                                    &flow.team_id,
+                                    &slack_cfg.token_encryption_key,
+                                )?;
                                 if let Ok((ch, ts)) = slack_routes::send_slack_dm(
                                     &bot_token,
                                     &flow.sender_slack_user_id,
@@ -854,7 +858,11 @@ async fn reply_to_request<B: Backend + slack::router_support::SlackBackend>(
                                             st.config.public_url.as_deref().unwrap_or(""),
                                             open_token
                                         );
-                                        let bot_token = slack::decrypt_token(&install.encrypted_bot_token, &flow.team_id, &slack_cfg.token_encryption_key)?;
+                                        let bot_token = slack::decrypt_token(
+                                            &install.encrypted_bot_token,
+                                            &flow.team_id,
+                                            &slack_cfg.token_encryption_key,
+                                        )?;
                                         let _ = slack_routes::send_slack_dm(
                                             &bot_token,
                                             &flow.recipient_slack_user_id,
@@ -990,7 +998,11 @@ async fn collect_reply<B: Backend + slack::router_support::SlackBackend>(
                                         st.backend.get_slack_request_flow(&id).await,
                                         st.backend.get_workspace_install(&flow_token.team_id).await,
                                     ) {
-                                        let bot_token = slack::decrypt_token(&install.encrypted_bot_token, &flow.team_id, &slack_cfg.token_encryption_key)?;
+                                        let bot_token = slack::decrypt_token(
+                                            &install.encrypted_bot_token,
+                                            &flow.team_id,
+                                            &slack_cfg.token_encryption_key,
+                                        )?;
                                         let _ = slack_routes::send_slack_dm(
                                             &bot_token,
                                             &flow.sender_slack_user_id,

@@ -484,6 +484,153 @@ mod tests {
         }
     }
 
+    impl crate::backend::Backend for TestBackendWithTokens {
+        fn now(&self) -> i64 {
+            1700000000
+        }
+
+        async fn healthy(&self) -> bool {
+            true
+        }
+
+        async fn put_secret(
+            &self,
+            _meta: &quantum_share_core::types::SecretMetadata,
+            _body: bytes::Bytes,
+        ) -> crate::backend::Result<()> {
+            Ok(())
+        }
+
+        async fn secret_metadata(
+            &self,
+            id: &str,
+        ) -> crate::backend::Result<Option<quantum_share_core::types::SecretMetadata>> {
+            if let Some(meta) = self.secrets.lock().await.get(id).cloned() {
+                return Ok(Some(meta));
+            }
+            use quantum_share_core::types::{EncryptionMode, SecretMetadata};
+            Ok(Some(SecretMetadata {
+                id: id.to_string(),
+                retrieval_token_hash: Some("test-hash".to_string()),
+                mode: EncryptionMode::Pqc,
+                created_at: 1700000000,
+                expires_at: 9999999999,
+                one_time: true,
+                is_file: false,
+                file_name: None,
+                file_size: None,
+                has_passphrase: false,
+                requires_human_check: true,
+            }))
+        }
+
+        async fn open_secret(&self, _id: &str) -> crate::backend::Result<Option<bytes::Bytes>> {
+            Ok(None)
+        }
+
+        async fn count_secret_email(&self, _id: &str, _limit: u32) -> crate::backend::Result<bool> {
+            Ok(true)
+        }
+
+        async fn put_request(
+            &self,
+            _stored: &crate::model::StoredRequest,
+            _notify_email: Option<String>,
+        ) -> crate::backend::Result<()> {
+            Ok(())
+        }
+
+        async fn get_request(
+            &self,
+            _id: &str,
+        ) -> crate::backend::Result<Option<crate::backend::RequestRecord>> {
+            Ok(None)
+        }
+
+        async fn put_reply(
+            &self,
+            _id: &str,
+            _info: crate::model::ReplyInfo,
+            _body: bytes::Bytes,
+        ) -> crate::backend::Result<crate::backend::PutReply> {
+            Ok(crate::backend::PutReply::NotFound)
+        }
+
+        async fn take_reply(&self, _id: &str) -> crate::backend::Result<crate::backend::TakeReply> {
+            Ok(crate::backend::TakeReply::NotFound)
+        }
+
+        async fn delete_request(&self, _id: &str) -> crate::backend::Result<()> {
+            Ok(())
+        }
+
+        async fn rate_limit(
+            &self,
+            _bucket: crate::backend::RateBucket,
+            _key: &str,
+        ) -> crate::backend::Result<bool> {
+            Ok(true)
+        }
+
+        async fn http_post(
+            &self,
+            _request: crate::backend::OutboundRequest,
+        ) -> crate::backend::Result<crate::backend::OutboundResponse> {
+            Ok(crate::backend::OutboundResponse {
+                status: 200,
+                body: vec![],
+            })
+        }
+
+        async fn put_slack_request_flow(
+            &self,
+            _flow: &quantum_share_core::types::SlackRequestFlow,
+        ) -> crate::backend::Result<()> {
+            Ok(())
+        }
+
+        async fn get_slack_request_flow(
+            &self,
+            _request_id: &str,
+        ) -> crate::backend::Result<Option<quantum_share_core::types::SlackRequestFlow>> {
+            Ok(None)
+        }
+
+        async fn update_slack_request_flow_state(
+            &self,
+            _request_id: &str,
+            _expected_state: quantum_share_core::types::SlackRequestState,
+            _new_state: quantum_share_core::types::SlackRequestState,
+            _dm_channel: Option<String>,
+            _dm_ts: Option<String>,
+        ) -> crate::backend::Result<bool> {
+            Ok(false)
+        }
+
+        async fn mark_slack_request_flow_nudged(
+            &self,
+            _request_id: &str,
+        ) -> crate::backend::Result<()> {
+            Ok(())
+        }
+
+        async fn find_slack_flows_needing_nudge(
+            &self,
+            _now: i64,
+            _limit: usize,
+        ) -> crate::backend::Result<Vec<quantum_share_core::types::SlackRequestFlow>> {
+            Ok(vec![])
+        }
+
+        async fn consume_request_flow_token(
+            &self,
+            _token_nonce: &str,
+            _ttl_seconds: i64,
+        ) -> crate::backend::Result<bool> {
+            Ok(true)
+        }
+    }
+
     impl crate::slack::router_support::SlackBackend for TestBackendWithTokens {
         async fn put_workspace_install(
             &self,

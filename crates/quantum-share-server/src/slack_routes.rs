@@ -345,7 +345,7 @@ pub async fn slash_command<B: Backend + SlackBackend>(
                 .await?;
         }
 
-        return Ok(Json(CommandResponse::ephemeral(&format!(
+        return Ok(Json(CommandResponse::ephemeral(format!(
             "✓ Request sent! <@{}> will receive a DM with a secure link to generate their key pair.\n\n\
              You'll be notified when they're ready to receive your secret.",
             recipient_user_id

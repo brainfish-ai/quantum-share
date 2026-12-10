@@ -131,7 +131,7 @@ fn is_private(path: &str) -> bool {
 }
 
 #[event(scheduled)]
-async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) -> worker::Result<()> {
+pub async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) -> worker::Result<()> {
     // Process Slack request flow nudges every 5 minutes
     let backend = WorkerBackend::new(env.clone());
 
@@ -222,7 +222,7 @@ async fn fetch(
 
         // Try to load Slack config for hooks in the main router
         let slack_config_opt = slack_config_from_env(&env).ok();
-        
+
         let mut app = if is_slack(&path) {
             // Build Slack-specific router
             let slack_config = slack_config_opt.clone().ok_or_else(|| {

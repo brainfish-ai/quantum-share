@@ -3,13 +3,20 @@
 #[cfg(test)]
 mod request_flow_tests {
     use crate::{
-        backend::{Backend, OutboundRequest, OutboundResponse, PutReply, RateBucket, RequestRecord, Result, TakeReply},
-        error::ApiError,
+        backend::{
+            Backend, OutboundRequest, OutboundResponse, PutReply, RateBucket, RequestRecord,
+            Result, TakeReply,
+        },
         model::{ReplyInfo, StoredRequest},
-        slack::{router_support::SlackBackend, sign_request_flow_token, RequestTokenPurpose, SlackConfig, WorkspaceInstall},
+        slack::{
+            router_support::SlackBackend, sign_request_flow_token, RequestTokenPurpose,
+            SlackConfig, WorkspaceInstall,
+        },
     };
     use bytes::Bytes;
-    use quantum_share_core::types::{RecipientRequest, SlackRequestFlow, SlackRequestState};
+    use quantum_share_core::types::{
+        RecipientRequest, SecretMetadata, SlackRequestFlow, SlackRequestState,
+    };
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -18,7 +25,8 @@ mod request_flow_tests {
             client_id: "test_client".to_string(),
             client_secret: "test_secret".to_string(),
             signing_secret: "test_signing_secret".to_string(),
-            token_encryption_key: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            token_encryption_key:
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
         }
     }
 
@@ -70,14 +78,21 @@ mod request_flow_tests {
             Ok(true)
         }
 
-        async fn put_request(&self, stored: &StoredRequest, _notify_email: Option<String>) -> Result<()> {
-            self.requests.lock().unwrap().insert(stored.request.request_id.clone(), stored.clone());
+        async fn put_request(
+            &self,
+            stored: &StoredRequest,
+            _notify_email: Option<String>,
+        ) -> Result<()> {
+            self.requests
+                .lock()
+                .unwrap()
+                .insert(stored.request.request_id.clone(), stored.clone());
             Ok(())
         }
 
         async fn get_request(&self, id: &str) -> Result<Option<RequestRecord>> {
             let req = self.requests.lock().unwrap().get(id).cloned();
-            let reply = self.replies.lock().unwrap().get(id).map(|(info, _)| info.clone());
+            let reply = self.replies.lock().unwrap().get(id).map(|(info, _)| *info);
             Ok(req.map(|stored| RequestRecord { stored, reply }))
         }
 
@@ -85,7 +100,10 @@ mod request_flow_tests {
             if self.replies.lock().unwrap().contains_key(id) {
                 return Ok(PutReply::AlreadyFulfilled);
             }
-            self.replies.lock().unwrap().insert(id.to_string(), (info, body));
+            self.replies
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), (info, body));
             Ok(PutReply::Stored { notify_email: None })
         }
 
@@ -106,15 +124,24 @@ mod request_flow_tests {
         }
 
         async fn http_post(&self, _request: OutboundRequest) -> Result<OutboundResponse> {
-            Ok(OutboundResponse { status: 200, body: vec![] })
+            Ok(OutboundResponse {
+                status: 200,
+                body: vec![],
+            })
         }
 
         async fn put_slack_request_flow(&self, flow: &SlackRequestFlow) -> Result<()> {
-            self.flows.lock().unwrap().insert(flow.request_id.clone(), flow.clone());
+            self.flows
+                .lock()
+                .unwrap()
+                .insert(flow.request_id.clone(), flow.clone());
             Ok(())
         }
 
-        async fn get_slack_request_flow(&self, request_id: &str) -> Result<Option<SlackRequestFlow>> {
+        async fn get_slack_request_flow(
+            &self,
+            request_id: &str,
+        ) -> Result<Option<SlackRequestFlow>> {
             Ok(self.flows.lock().unwrap().get(request_id).cloned())
         }
 
@@ -146,11 +173,19 @@ mod request_flow_tests {
             Ok(())
         }
 
-        async fn find_slack_flows_needing_nudge(&self, _now: i64, _limit: usize) -> Result<Vec<SlackRequestFlow>> {
+        async fn find_slack_flows_needing_nudge(
+            &self,
+            _now: i64,
+            _limit: usize,
+        ) -> Result<Vec<SlackRequestFlow>> {
             Ok(vec![])
         }
 
-        async fn consume_request_flow_token(&self, token_nonce: &str, _ttl_seconds: i64) -> Result<bool> {
+        async fn consume_request_flow_token(
+            &self,
+            token_nonce: &str,
+            _ttl_seconds: i64,
+        ) -> Result<bool> {
             let mut tokens = self.consumed_tokens.lock().unwrap();
             if tokens.contains_key(token_nonce) {
                 return Ok(false);
@@ -162,7 +197,10 @@ mod request_flow_tests {
 
     impl SlackBackend for TestBackend {
         async fn put_workspace_install(&self, install: &WorkspaceInstall) -> Result<()> {
-            self.workspaces.lock().unwrap().insert(install.team_id.clone(), install.clone());
+            self.workspaces
+                .lock()
+                .unwrap()
+                .insert(install.team_id.clone(), install.clone());
             Ok(())
         }
 
@@ -231,51 +269,105 @@ mod request_flow_tests {
         backend.put_request(&stored, None).await.unwrap();
 
         // Test 1: Created -> RecipientReady
-        let receive_token = sign_request_flow_token(&config, request_id, team_id, recipient_id, RequestTokenPurpose::Receive, 300).unwrap();
-        let nonce = receive_token.split('.').next().unwrap();
-        
-        assert!(backend.consume_request_flow_token(nonce, 86400).await.unwrap());
-        assert!(backend.update_slack_request_flow_state(
+        let receive_token = sign_request_flow_token(
+            &config,
             request_id,
-            SlackRequestState::Created,
-            SlackRequestState::RecipientReady,
-            None,
-            None,
-        ).await.unwrap());
+            team_id,
+            recipient_id,
+            RequestTokenPurpose::Receive,
+            300,
+        )
+        .unwrap();
+        let nonce = receive_token.split('.').next().unwrap();
 
-        let flow = backend.get_slack_request_flow(request_id).await.unwrap().unwrap();
+        assert!(backend
+            .consume_request_flow_token(nonce, 86400)
+            .await
+            .unwrap());
+        assert!(backend
+            .update_slack_request_flow_state(
+                request_id,
+                SlackRequestState::Created,
+                SlackRequestState::RecipientReady,
+                None,
+                None,
+            )
+            .await
+            .unwrap());
+
+        let flow = backend
+            .get_slack_request_flow(request_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(flow.state, SlackRequestState::RecipientReady);
 
         // Test 2: RecipientReady -> SecretReady
-        let compose_token = sign_request_flow_token(&config, request_id, team_id, sender_id, RequestTokenPurpose::Compose, 300).unwrap();
-        let nonce2 = compose_token.split('.').next().unwrap();
-        
-        assert!(backend.consume_request_flow_token(nonce2, 86400).await.unwrap());
-        assert!(backend.update_slack_request_flow_state(
+        let compose_token = sign_request_flow_token(
+            &config,
             request_id,
-            SlackRequestState::RecipientReady,
-            SlackRequestState::SecretReady,
-            None,
-            None,
-        ).await.unwrap());
+            team_id,
+            sender_id,
+            RequestTokenPurpose::Compose,
+            300,
+        )
+        .unwrap();
+        let nonce2 = compose_token.split('.').next().unwrap();
 
-        let flow = backend.get_slack_request_flow(request_id).await.unwrap().unwrap();
+        assert!(backend
+            .consume_request_flow_token(nonce2, 86400)
+            .await
+            .unwrap());
+        assert!(backend
+            .update_slack_request_flow_state(
+                request_id,
+                SlackRequestState::RecipientReady,
+                SlackRequestState::SecretReady,
+                None,
+                None,
+            )
+            .await
+            .unwrap());
+
+        let flow = backend
+            .get_slack_request_flow(request_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(flow.state, SlackRequestState::SecretReady);
 
         // Test 3: SecretReady -> Opened
-        let open_token = sign_request_flow_token(&config, request_id, team_id, recipient_id, RequestTokenPurpose::Open, 300).unwrap();
-        let nonce3 = open_token.split('.').next().unwrap();
-        
-        assert!(backend.consume_request_flow_token(nonce3, 86400).await.unwrap());
-        assert!(backend.update_slack_request_flow_state(
+        let open_token = sign_request_flow_token(
+            &config,
             request_id,
-            SlackRequestState::SecretReady,
-            SlackRequestState::Opened,
-            None,
-            None,
-        ).await.unwrap());
+            team_id,
+            recipient_id,
+            RequestTokenPurpose::Open,
+            300,
+        )
+        .unwrap();
+        let nonce3 = open_token.split('.').next().unwrap();
 
-        let flow = backend.get_slack_request_flow(request_id).await.unwrap().unwrap();
+        assert!(backend
+            .consume_request_flow_token(nonce3, 86400)
+            .await
+            .unwrap());
+        assert!(backend
+            .update_slack_request_flow_state(
+                request_id,
+                SlackRequestState::SecretReady,
+                SlackRequestState::Opened,
+                None,
+                None,
+            )
+            .await
+            .unwrap());
+
+        let flow = backend
+            .get_slack_request_flow(request_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(flow.state, SlackRequestState::Opened);
     }
 
@@ -287,14 +379,28 @@ mod request_flow_tests {
         let team_id = "T123";
         let recipient_id = "U_RECIPIENT";
 
-        let receive_token = sign_request_flow_token(&config, request_id, team_id, recipient_id, RequestTokenPurpose::Receive, 300).unwrap();
+        let receive_token = sign_request_flow_token(
+            &config,
+            request_id,
+            team_id,
+            recipient_id,
+            RequestTokenPurpose::Receive,
+            300,
+        )
+        .unwrap();
         let nonce = receive_token.split('.').next().unwrap();
 
         // First consumption succeeds
-        assert!(backend.consume_request_flow_token(nonce, 86400).await.unwrap());
+        assert!(backend
+            .consume_request_flow_token(nonce, 86400)
+            .await
+            .unwrap());
 
         // Second consumption fails (replay)
-        assert!(!backend.consume_request_flow_token(nonce, 86400).await.unwrap());
+        assert!(!backend
+            .consume_request_flow_token(nonce, 86400)
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
@@ -305,8 +411,16 @@ mod request_flow_tests {
         let recipient_id = "U_RECIPIENT";
 
         // Create a Compose token when Receive is expected
-        let wrong_token = sign_request_flow_token(&config, request_id, team_id, recipient_id, RequestTokenPurpose::Compose, 300).unwrap();
-        
+        let wrong_token = sign_request_flow_token(
+            &config,
+            request_id,
+            team_id,
+            recipient_id,
+            RequestTokenPurpose::Compose,
+            300,
+        )
+        .unwrap();
+
         // Verify token parses correctly but has wrong purpose
         let verified = crate::slack::verify_request_flow_token(&config, &wrong_token).unwrap();
         assert_eq!(verified.purpose, RequestTokenPurpose::Compose);
@@ -336,28 +450,37 @@ mod request_flow_tests {
         backend.put_slack_request_flow(&flow).await.unwrap();
 
         // Try to go from Created to SecretReady (skipping RecipientReady)
-        let updated = backend.update_slack_request_flow_state(
-            request_id,
-            SlackRequestState::Created,
-            SlackRequestState::SecretReady,
-            None,
-            None,
-        ).await.unwrap();
+        let updated = backend
+            .update_slack_request_flow_state(
+                request_id,
+                SlackRequestState::Created,
+                SlackRequestState::SecretReady,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
 
         // This succeeds because the backend doesn't enforce the order - but the hooks do
         // by only generating tokens for the next valid state
         assert!(updated);
 
         // However, trying to transition from RecipientReady when in Created fails
-        let updated = backend.update_slack_request_flow_state(
-            request_id,
-            SlackRequestState::RecipientReady,  // Expected state doesn't match current
-            SlackRequestState::SecretReady,
-            None,
-            None,
-        ).await.unwrap();
+        let updated = backend
+            .update_slack_request_flow_state(
+                request_id,
+                SlackRequestState::RecipientReady, // Expected state doesn't match current
+                SlackRequestState::SecretReady,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
 
-        assert!(!updated, "Should not update when expected state doesn't match");
+        assert!(
+            !updated,
+            "Should not update when expected state doesn't match"
+        );
     }
 
     #[tokio::test]
@@ -381,7 +504,9 @@ mod request_flow_tests {
         backend.put_request(&stored, None).await.unwrap();
 
         // Store a reply
-        let reply = ReplyInfo { has_passphrase: false };
+        let reply = ReplyInfo {
+            has_passphrase: false,
+        };
         let body = Bytes::from(vec![1, 2, 3, 4]);
         let result = backend.put_reply(request_id, reply, body).await.unwrap();
         assert!(matches!(result, PutReply::Stored { .. }));
@@ -391,6 +516,10 @@ mod request_flow_tests {
         assert!(matches!(result, TakeReply::Reply(_)));
 
         // Verify no Slack flow was created
-        assert!(backend.get_slack_request_flow(request_id).await.unwrap().is_none());
+        assert!(backend
+            .get_slack_request_flow(request_id)
+            .await
+            .unwrap()
+            .is_none());
     }
 }
