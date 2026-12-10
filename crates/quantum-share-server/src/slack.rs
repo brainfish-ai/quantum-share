@@ -145,6 +145,43 @@ impl CommandResponse {
         ]);
         self
     }
+
+    pub fn with_request_flow_primary(
+        mut self,
+        share_url: &str,
+        in_transit_disclosure: &str,
+    ) -> Self {
+        self.blocks = Some(vec![
+            serde_json::json!({
+                "type": "section",
+                "text": { "type": "mrkdwn", "text": self.text }
+            }),
+            serde_json::json!({
+                "type": "section",
+                "text": { "type": "mrkdwn", "text": "*Request a secret from someone*\nUse `/qshare @user` to have them securely send you a secret." }
+            }),
+            serde_json::json!({
+                "type": "divider"
+            }),
+            serde_json::json!({
+                "type": "section",
+                "text": { "type": "mrkdwn", "text": "*Or share a link instead*" },
+                "accessory": {
+                    "type": "button",
+                    "text": { "type": "plain_text", "text": "Share a link" },
+                    "url": share_url
+                }
+            }),
+            serde_json::json!({
+                "type": "context",
+                "elements": [{
+                    "type": "mrkdwn",
+                    "text": in_transit_disclosure
+                }]
+            }),
+        ]);
+        self
+    }
 }
 
 /// Verifies a Slack request signature

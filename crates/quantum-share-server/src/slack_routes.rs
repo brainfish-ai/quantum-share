@@ -227,8 +227,25 @@ pub async fn slash_command<B: Backend + SlackBackend>(
     let text = command.text.trim();
 
     // Parse command
-    if text == "help" || text.is_empty() && command.text.is_empty() {
+    if text == "help" {
         return Ok(Json(CommandResponse::ephemeral(help_text())));
+    }
+
+    // No arguments: show request flow as primary path
+    if text.is_empty() && command.text.is_empty() {
+        let context_token =
+            create_context_token(&state.config, &command.team_id, &command.user_id, None)?;
+        let share_url = format!(
+            "{}/upload?slack_context={}",
+            state.public_url, context_token
+        );
+        let in_transit_disclosure =
+            "_Links you share through Slack pass through Slack and our server in transit. \
+            We never store or log them. For maximum privacy, use the request flow above._";
+        return Ok(Json(
+            CommandResponse::ephemeral("*How would you like to share?*")
+                .with_request_flow_primary(&share_url, in_transit_disclosure),
+        ));
     }
 
     // Check for secret-like text in the command line
