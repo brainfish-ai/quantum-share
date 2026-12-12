@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml"><img src="https://github.com/brainfish-ai/quantum-share/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
-  <a href="https://github.com/brainfish-ai/quantum-share/releases/latest"><img src="https://img.shields.io/static/v1?label=release&message=v1.0.0&color=4d7c0f" alt="Latest release"></a> <!-- x-release-please-version -->
+  <a href="https://github.com/brainfish-ai/quantum-share/releases/latest"><img src="https://img.shields.io/static/v1?label=release&message=v1.1.0&color=4d7c0f" alt="Latest release"></a> <!-- x-release-please-version -->
 </p>
 
 Send a password, API key or file as a link that opens once. Your browser encrypts it before upload, the
