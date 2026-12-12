@@ -20,7 +20,8 @@ import {
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
 import { IsoScene } from '../components/IsoScene';
 import { Alert, Card, Checkbox, CopyField, ExpiryPicker, Facts, Heading, PageHead, PasswordInput, Spinner, TextInput } from '../components/ui';
-import { Revealed, type Opened } from './Open';
+import { Cleared, Revealed, type Opened } from './Open';
+import { clearUrlHash, wipeOpened } from '../lib/revealClear';
 import { createBotDetector } from '@brainfish-ai/motorprint';
 
 type State = 'waiting' | 'ready' | 'gone' | 'collected' | 'unknown' | 'lost';
@@ -439,6 +440,7 @@ export async function requestDetailLoader({ params }: LoaderFunctionArgs): Promi
 export function RequestDetailPage() {
   const data = useLoaderData() as DetailData;
   const [opened, setOpened] = useState<Opened | null>(null);
+  const [cleared, setCleared] = useState(false);
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -483,6 +485,7 @@ export function RequestDetailPage() {
   const siteKey = requiresHumanCheck && config?.turnstile_site_key ? config.turnstile_site_key : null;
   const humanCheck = useHumanCheck(siteKey, needsInteractive);
 
+  if (cleared) return <Cleared oneTime />;
   if (opened) {
     return (
       <Revealed
@@ -494,6 +497,12 @@ export function RequestDetailPage() {
             {opened.kind === 'file' ? 'Save the file now.' : 'Copy it now.'} The reply can't be opened again.
           </Alert>
         }
+        onClear={() => {
+          wipeOpened(opened);
+          clearUrlHash();
+          setOpened(null);
+          setCleared(true);
+        }}
       />
     );
   }
