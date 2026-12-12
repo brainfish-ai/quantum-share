@@ -174,3 +174,25 @@ test.describe('site files @desktop-only', () => {
     expect((await request.get('/favicon.svg')).headers()['content-type']).toContain('image/svg+xml');
   });
 });
+
+const REPO = 'https://github.com/brainfish-ai/quantum-share';
+
+test.describe('GitHub repository link', () => {
+  test('header and footer link to the repo with the GitHub icon', async ({ page }) => {
+    await page.goto('/');
+
+    const header = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'GitHub' });
+    await expect(header).toBeVisible();
+    await expect(header).toHaveAttribute('href', REPO);
+    await expect(header).toHaveAttribute('target', '_blank');
+    await expect(header).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(header.locator('svg')).toBeVisible();
+
+    const footer = page.getByRole('contentinfo').getByRole('link', { name: 'Source code' });
+    await expect(footer).toBeVisible();
+    await expect(footer).toHaveAttribute('href', REPO);
+    await expect(footer).toHaveAttribute('target', '_blank');
+    await expect(footer).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(footer.locator('svg')).toBeVisible();
+  });
+});

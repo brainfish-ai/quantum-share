@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigation, useRevalidator } from 'react-router';
-import type { PageMeta } from '../lib/site';
+import { REPO_URL, type PageMeta } from '../lib/site';
 import { Faq } from './Faq';
+import { GitHubIcon } from './GitHubIcon';
 import { SlackButton } from './SlackButton';
 
 const navLink = (isActive: boolean) =>
@@ -59,6 +60,15 @@ export default function Layout() {
             <NavLink to="/security" className={({ isActive }) => navLink(isActive)}>
               Security
             </NavLink>
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub"
+              className="ml-1 rounded-md p-2 text-ink-subtle transition-colors duration-150 hover:bg-muted hover:text-ink"
+            >
+              <GitHubIcon className="size-5" />
+            </a>
           </nav>
         </div>
       </header>
@@ -95,7 +105,13 @@ export default function Layout() {
                 </NavLink>
               </li>
               <li>
-                <a href="https://github.com/brainfish-ai/quantum-share" className="hover:text-ink" rel="noopener">
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 hover:text-ink"
+                >
+                  <GitHubIcon className="size-3.5" />
                   Source code
                 </a>
               </li>
