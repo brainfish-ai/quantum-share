@@ -181,7 +181,7 @@ test.describe('GitHub repository link', () => {
   test('header and footer link to the repo with the GitHub icon', async ({ page }) => {
     await page.goto('/');
 
-    const header = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'GitHub' });
+    const header = page.locator('header').getByRole('link', { name: 'GitHub' });
     await expect(header).toBeVisible();
     await expect(header).toHaveAttribute('href', REPO);
     await expect(header).toHaveAttribute('target', '_blank');
@@ -194,5 +194,34 @@ test.describe('GitHub repository link', () => {
     await expect(footer).toHaveAttribute('target', '_blank');
     await expect(footer).toHaveAttribute('rel', 'noopener noreferrer');
     await expect(footer.locator('svg')).toBeVisible();
+  });
+
+  test('mobile header keeps nav labels on one line without horizontal overflow', async ({ page }, info) => {
+    test.skip(info.project.name !== 'mobile', 'narrow mobile layout only');
+    await page.goto('/');
+    await expect(page.locator('header').getByRole('link', { name: 'GitHub' })).toBeVisible();
+
+    const layout = await page.locator('header').evaluate((header) => {
+      const nav = header.querySelector('nav[aria-label="Main"]');
+      if (!nav) return { overflow: true, links: [] as { text: string; lines: number }[] };
+      const links = [...nav.querySelectorAll('a')]
+        .filter((a) => getComputedStyle(a).display !== 'none')
+        .map((a) => {
+          // Text that wraps yields more than one client rect for the text node.
+          const range = document.createRange();
+          range.selectNodeContents(a);
+          return { text: (a.textContent ?? '').trim(), lines: range.getClientRects().length };
+        });
+      return {
+        overflow: header.scrollWidth > header.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth + 1,
+        links,
+      };
+    });
+
+    expect(layout.overflow, 'header must not overflow the viewport').toBe(false);
+    expect(layout.links.map((l) => l.text)).toEqual(['Send', 'Request', 'How it works', 'Security']);
+    for (const link of layout.links) {
+      expect(link.lines, `"${link.text}" must stay on one line`).toBe(1);
+    }
   });
 });
