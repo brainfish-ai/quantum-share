@@ -6,6 +6,12 @@ import { forgetFragment, takeFragment } from '../lib/fragment';
 import { crypto } from '../lib/crypto';
 import { decodeText, downloadFile, formatBytes, unpackFile, type FilePayload } from '../lib/envelope';
 import { formatTime } from '../lib/format';
+import {
+  REVEAL_CLEAR_MS,
+  clearUrlHash,
+  formatClearCountdown,
+  wipeOpened,
+} from '../lib/revealClear';
 import { IsoScene, type SceneState } from '../components/IsoScene';
 import { Alert, Card, Facts, PageHead, PasswordInput, Spinner, useCopy } from '../components/ui';
 import { useHumanCheck, useServerConfig } from '../components/HumanCheck';
@@ -46,12 +52,24 @@ export default function OpenPage() {
 function OpenFlow({ data }: { data: LoaderData }) {
   const [unlocked, setUnlocked] = useState<Unlocked | null>('status' in data ? data : null);
   const [opened, setOpened] = useState<{ value: Opened; status: SecretStatus } | null>(null);
+  const [cleared, setCleared] = useState<{ oneTime: boolean } | null>(null);
+
+  function clearReveal(value: Opened, oneTime: boolean) {
+    wipeOpened(value);
+    forgetFragment(window.location.pathname);
+    clearUrlHash();
+    setOpened(null);
+    setCleared({ oneTime });
+  }
+
+  if (cleared) return <Cleared oneTime={cleared.oneTime} />;
   if (opened)
     return (
       <Revealed
         opened={opened.value}
         notice={openedNotice(opened.value, opened.status)}
         scene={opened.status.one_time ? 'burning' : 'revealed'}
+        onClear={() => clearReveal(opened.value, opened.status.one_time)}
       />
     );
   if ('gone' in data) return <Gone />;
@@ -259,18 +277,63 @@ export function openedNotice(opened: Opened, status: { one_time: boolean; expire
   );
 }
 
+/** Wall-clock deadline + interval/visibility ticks so backgrounded tabs still clear on time. */
+function useRevealClearTimer(onClear: () => void) {
+  const deadlineRef = useRef(Date.now() + REVEAL_CLEAR_MS);
+  const onClearRef = useRef(onClear);
+  onClearRef.current = onClear;
+  const firedRef = useRef(false);
+  const [remainingMs, setRemainingMs] = useState(() => Math.max(0, deadlineRef.current - Date.now()));
+
+  useEffect(() => {
+    const fire = () => {
+      if (firedRef.current) return;
+      firedRef.current = true;
+      onClearRef.current();
+    };
+    const tick = () => {
+      const left = deadlineRef.current - Date.now();
+      if (left <= 0) {
+        setRemainingMs(0);
+        fire();
+        return;
+      }
+      setRemainingMs(left);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+
+  return {
+    remainingMs,
+    clearNow: () => {
+      if (firedRef.current) return;
+      firedRef.current = true;
+      onClearRef.current();
+    },
+  };
+}
+
 export function Revealed({
   opened,
   notice,
   title,
   scene = 'revealed',
+  onClear,
 }: {
   opened: Opened;
   notice: ReactNode;
   title?: string;
   scene?: SceneState;
+  onClear: () => void;
 }) {
   const { copy, copied } = useCopy();
+  const { remainingMs, clearNow } = useRevealClearTimer(onClear);
   const downloaded = useRef(false);
   useEffect(() => {
     if (opened.kind === 'file' && !downloaded.current) {
@@ -325,6 +388,14 @@ export function Revealed({
             </button>
           </div>
         )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-ink-subtle" data-testid="clear-countdown" aria-live="polite">
+            {formatClearCountdown(remainingMs)}
+          </p>
+          <button type="button" className="btn-secondary min-h-8 px-3 py-1" data-testid="clear-now" onClick={clearNow}>
+            Clear now
+          </button>
+        </div>
         <p className="text-sm text-ink-subtle">
           Want to send one back?{' '}
           <Link to="/" className="link">
@@ -332,6 +403,23 @@ export function Revealed({
           </Link>
         </p>
       </div>
+    </Card>
+  );
+}
+
+export function Cleared({ oneTime }: { oneTime: boolean }) {
+  return (
+    <Card>
+      <PageHead focus title="Cleared from this tab" scene={<IsoScene state="burned" />}>
+        The secret was cleared from this tab for safety.
+        {oneTime ? " It's already deleted from the server and can't be opened again." : ''}
+      </PageHead>
+      <p className="mt-6 text-sm text-ink-subtle" data-testid="cleared-message">
+        Nothing from the decrypted secret remains on this page.
+      </p>
+      <Link to="/" className="btn-secondary mt-4">
+        Send a secret
+      </Link>
     </Card>
   );
 }
