@@ -1,13 +1,28 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigation, useRevalidator } from 'react-router';
-import type { PageMeta } from '../lib/site';
+import { REPO_URL, type PageMeta } from '../lib/site';
 import { Faq } from './Faq';
+import { GitHubIcon } from './GitHubIcon';
 import { SlackButton } from './SlackButton';
 
 const navLink = (isActive: boolean) =>
-  `rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150 ${
+  `whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium transition-colors duration-150 sm:px-3 ${
     isActive ? 'bg-muted text-ink' : 'text-ink-subtle hover:bg-muted hover:text-ink'
   }`;
+
+function GitHubLink({ className = '' }: { className?: string }) {
+  return (
+    <a
+      href={REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="GitHub"
+      className={`rounded-md p-2 text-ink-subtle transition-colors duration-150 hover:bg-muted hover:text-ink ${className}`}
+    >
+      <GitHubIcon className="size-5" />
+    </a>
+  );
+}
 
 export default function Layout() {
   const navigation = useNavigation();
@@ -38,15 +53,19 @@ export default function Layout() {
         Skip to content
       </a>
       <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 sm:px-6">
-          <NavLink to="/" className="flex items-center gap-2.5 rounded-md">
-            <img src="/quantum-mark.svg" alt="" width="28" height="28" className="size-7" />
-            <span className="flex items-baseline gap-1.5">
-              <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
-              <span className="text-sm text-ink-subtle">by Brainfish</span>
-            </span>
-          </NavLink>
-          <nav aria-label="Main" className="-mx-3 flex items-center sm:mx-0">
+        {/* On narrow screens the GitHub icon sits with the brand so the four nav labels stay on one row. */}
+        <div className="mx-auto flex max-w-5xl flex-col gap-y-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-x-6 sm:px-6">
+          <div className="flex items-center justify-between gap-3">
+            <NavLink to="/" className="flex min-w-0 items-center gap-2.5 rounded-md">
+              <img src="/quantum-mark.svg" alt="" width="28" height="28" className="size-7 shrink-0" />
+              <span className="flex items-baseline gap-1.5">
+                <span className="font-display text-lg leading-none font-bold">Quantum Share</span>
+                <span className="text-sm text-ink-subtle">by Brainfish</span>
+              </span>
+            </NavLink>
+            <GitHubLink className="shrink-0 sm:hidden" />
+          </div>
+          <nav aria-label="Main" className="-mx-2.5 flex items-center sm:mx-0">
             <NavLink to="/" aria-current={sending ? 'page' : undefined} className={navLink(sending)}>
               Send
             </NavLink>
@@ -59,6 +78,7 @@ export default function Layout() {
             <NavLink to="/security" className={({ isActive }) => navLink(isActive)}>
               Security
             </NavLink>
+            <GitHubLink className="ml-1 hidden sm:inline-flex" />
           </nav>
         </div>
       </header>
@@ -95,7 +115,13 @@ export default function Layout() {
                 </NavLink>
               </li>
               <li>
-                <a href="https://github.com/brainfish-ai/quantum-share" className="hover:text-ink" rel="noopener">
+                <a
+                  href={REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 hover:text-ink"
+                >
+                  <GitHubIcon className="size-3.5" />
                   Source code
                 </a>
               </li>
