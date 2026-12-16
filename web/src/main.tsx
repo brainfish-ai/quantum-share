@@ -9,6 +9,8 @@ import RequestPage, { RequestDetailPage, requestDetailLoader, requestsLoader } f
 import ReplyPage, { replyLoader } from './pages/Reply';
 import HowItWorksPage from './pages/HowItWorks';
 import SecurityPage from './pages/Security';
+import McpSharePage from './pages/McpShare';
+import McpCollectPage, { mcpCollectLoader } from './pages/McpCollect';
 import ErrorPage, { NotFound } from './pages/ErrorPage';
 import ExpiredLinkPage from './pages/ExpiredLink';
 import { setHead } from './lib/head';
@@ -47,6 +49,20 @@ const router = createBrowserRouter([
           },
           { path: '/requests/:id', loader: requestDetailLoader, element: <RequestDetailPage />, ...page({ title: 'Read a reply' }) },
           { path: '/r/:id', loader: replyLoader, element: <ReplyPage />, ...page({ title: 'Send a requested secret' }) },
+          {
+            path: '/mcp/share',
+            element: <McpSharePage />,
+            ...page({
+              title: 'MCP share form',
+              description: 'Zero-knowledge browser form for the hosted Quantum Share MCP connector.',
+            }),
+          },
+          {
+            path: '/mcp/collect/:id',
+            loader: mcpCollectLoader,
+            element: <McpCollectPage />,
+            ...page({ title: 'MCP collect form (not zero-knowledge)' }),
+          },
           { path: '/expired', element: <ExpiredLinkPage />, ...page({ title: 'Link expired or invalid' }) },
           {
             path: '/how-it-works',

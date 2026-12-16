@@ -58,9 +58,11 @@ non-extractable WebCrypto key in IndexedDB, so the stored bytes don't include th
   every served file with build provenance, and `web/scripts/verify-deployment.mjs` compares a live site
   with a release. That shows what the site served when you checked, not what it served to someone else.
   The CLI, or self-hosting, avoids depending on served code.
-- **An AI agent's model and its provider.** With `qshare mcp`, the secrets an agent shares, opens or
-  collects pass through the model's context and whatever the client and provider log or keep. The
-  Quantum Share server still sees only ciphertext. See [mcp.md](mcp.md#what-the-agent-sees).
+- **An AI agent's model and its provider.** With local `qshare mcp`, the secrets an agent shares, opens or
+  collects pass through the model's context and whatever the client and provider log or keep; the
+  Quantum Share server still sees only ciphertext. Hosted `/mcp` keeps share zero-knowledge (browser
+  form) but remote collect is labelled not zero-knowledge: the server holds a seed and decrypts in
+  memory once for the OAuth user. See [mcp.md](mcp.md).
 - **A full link that's forwarded, pasted into the wrong chat, or synced.** Anyone with the link can open
   the secret, once. Use a passphrase sent another way, or "link and key separately", when the channel
   isn't trusted. The app removes the key from the address bar after reading it, but a copy pasted into a

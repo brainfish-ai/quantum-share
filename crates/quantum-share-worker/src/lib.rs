@@ -5,10 +5,13 @@
 //! with the same security headers nginx sends.
 
 mod backend;
+mod mcp_backend;
+mod mcp_object;
 mod objects;
 mod slack_backend;
 mod slack_oauth;
 
+pub use mcp_object::McpObject;
 pub use objects::{RequestObject, SecretObject, SlackFlowsObject};
 
 use axum::{
@@ -104,6 +107,13 @@ fn is_slack(path: &str) -> bool {
     path == "/slack" || path.starts_with("/slack/")
 }
 
+fn is_mcp(path: &str) -> bool {
+    path == "/mcp"
+        || path.starts_with("/oauth/")
+        || path.starts_with("/.well-known/oauth-protected-resource")
+        || path.starts_with("/.well-known/oauth-authorization-server")
+}
+
 fn slack_config_from_env(env: &Env) -> worker::Result<SlackConfig> {
     let get = |name: &str| {
         env.secret(name)
@@ -128,6 +138,8 @@ fn slack_config_from_env(env: &Env) -> worker::Result<SlackConfig> {
 fn is_private(path: &str) -> bool {
     is_api(path)
         || is_slack(path)
+        || is_mcp(path)
+        || path.starts_with("/mcp/")
         || ["/s/", "/r/", "/requests/"]
             .iter()
             .any(|p| path.starts_with(p))
@@ -197,8 +209,15 @@ async fn fetch(
         return Ok(secure(slack_not_configured(), &config, &path));
     }
 
-    if is_api(&path) || is_slack(&path) {
+    if is_api(&path) || is_slack(&path) || is_mcp(&path) {
         let backend = WorkerBackend::new(env.clone());
+
+        if is_mcp(&path) {
+            let app = quantum_share_server::mcp::router(backend, config.clone());
+            let mut app = app;
+            let res = app.call(req).await?;
+            return Ok(secure(res, &config, &path));
+        }
 
         // Handle OAuth callback and post specially since axum's Handler trait is problematic
         if path == "/slack/oauth/callback" {
@@ -283,6 +302,10 @@ mod tests {
             "/requests/abc",
             "/api/config",
             "/health",
+            "/mcp",
+            "/mcp/share",
+            "/oauth/authorize",
+            "/.well-known/oauth-protected-resource",
         ] {
             assert!(is_private(path), "{path}");
         }

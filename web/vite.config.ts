@@ -12,6 +12,10 @@ const proxy = {
   // links) is served by the API, as nginx.conf and the Worker do. A regex, so /slack-install.css
   // stays a static file.
   '^/slack(/|$)': { target: api, changeOrigin: true },
+  // Hosted MCP endpoint and OAuth AS. SPA routes under /mcp/share and /mcp/collect stay local.
+  '^/mcp$': { target: api, changeOrigin: true },
+  '^/oauth(/|$)': { target: api, changeOrigin: true },
+  '^/\\.well-known/oauth': { target: api, changeOrigin: true },
 };
 
 // Keep in step with nginx.conf, so the e2e suite runs under the production policy.
@@ -37,7 +41,7 @@ const securityHeaders = {
 };
 
 // Keep in step with is_private in crates/quantum-share-worker/src/lib.rs and with nginx.conf.
-const PRIVATE = /^\/(s|r|requests|api|slack)\/|^\/(health|slack)$/;
+const PRIVATE = /^\/(s|r|requests|api|slack|mcp|oauth)(\/|$)|^\/(health|slack|mcp)$|^\/\.well-known\/oauth/;
 const noindex: Connect.NextHandleFunction = (req, res, next) => {
   if (PRIVATE.test((req.url ?? '').split('?')[0])) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   next();

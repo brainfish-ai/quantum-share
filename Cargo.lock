@@ -1708,6 +1708,7 @@ dependencies = [
  "tower",
  "tracing",
  "urlencoding",
+ "zeroize",
 ]
 
 [[package]]
