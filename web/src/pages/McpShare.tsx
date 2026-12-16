@@ -31,7 +31,7 @@ export default function McpSharePage() {
   if (created) {
     return (
       <Card>
-        <PageHead focus title="Share link ready" scene={<IsoScene state="sealed" />}>
+        <PageHead focus title="Share link ready" scene={<IsoScene state="sent" />}>
           Encrypted in this browser. The Quantum Share server never saw the plaintext or the key after #.
           Copy the link below and send it yourself — the agent does not receive it.
         </PageHead>

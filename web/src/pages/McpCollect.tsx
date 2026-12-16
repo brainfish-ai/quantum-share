@@ -44,7 +44,7 @@ export default function McpCollectPage() {
   if (sent) {
     return (
       <Card>
-        <PageHead focus title="Secret submitted" scene={<IsoScene state="sealed" />}>
+        <PageHead focus title="Secret submitted" scene={<IsoScene state="sent" />}>
           The ciphertext is on the server. The agent that created this request can collect it once.
           This path is not zero-knowledge.
         </PageHead>
