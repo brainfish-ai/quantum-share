@@ -183,18 +183,23 @@ how it works, what Slack can see, and how to self-host the app.
 
 ## MCP server
 
-`qshare mcp` is a local [MCP](https://modelcontextprotocol.io) server, so AI agents can share and open
-secrets: `share_secret`, `open_secret`, `create_request`, `reply_to_request`, `collect_reply` and
-`list_requests`. Your client starts it over stdio, and it encrypts and decrypts on your machine with
-the same code as the CLI, so the server still only sees ciphertext. There's no hosted MCP endpoint,
-because one would have to see the plaintext.
+**Hosted (nothing to install):** point a Streamable HTTP MCP client at
+`https://share.brainfish.ai/mcp`. OAuth 2.1 + PKCE + dynamic client registration are built in.
+Share uses a browser form (zero-knowledge). Collect uses a labelled remote path that decrypts in
+memory once for your account — not zero-knowledge; prefer local `qshare mcp` when keys must stay
+on your machine. Claude custom connectors: add that URL under Connectors. Details in
+[docs/mcp.md](docs/mcp.md).
+
+**Local (zero-knowledge):** `qshare mcp` over stdio encrypts and decrypts on your machine with the
+same code as the CLI.
 
 ```bash
-claude mcp add --transport stdio --scope user quantum-share -- qshare mcp   # Claude Code
+claude mcp add --transport http quantum-share https://share.brainfish.ai/mcp   # hosted
+claude mcp add --transport stdio --scope user quantum-share -- qshare mcp      # local
 ```
 
-Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json`) take the same entry, and
-VS Code takes it in `~/.copilot/mcp-config.json` or `.mcp.json` with `"type": "stdio"` added:
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`.cursor/mcp.json`) take a stdio entry for
+local use; VS Code takes it in `~/.copilot/mcp-config.json` or `.mcp.json` with `"type": "stdio"`:
 
 ```json
 {
@@ -204,8 +209,8 @@ VS Code takes it in `~/.copilot/mcp-config.json` or `.mcp.json` with `"type": "s
 }
 ```
 
-Secrets that the agent shares or opens go through the model's context. [docs/mcp.md](docs/mcp.md)
-covers the tools, what the model sees, where request keys are kept and why it runs locally.
+Secrets that pass through tools enter the model's context. [docs/mcp.md](docs/mcp.md) covers both
+transports, OAuth, and the remote-collect trust boundary.
 
 ## API
 

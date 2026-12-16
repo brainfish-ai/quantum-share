@@ -29,6 +29,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["SlackFlowsObject"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["McpObject"]
     }
   ],
 
@@ -36,7 +40,8 @@
     "bindings": [
       { "name": "SECRETS", "class_name": "SecretObject" },
       { "name": "REQUESTS", "class_name": "RequestObject" },
-      { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
+      { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" },
+      { "name": "MCP", "class_name": "McpObject" }
     ]
   },
   // The scheduled handler sends Slack request-flow nudges and expiry receipts.
@@ -64,7 +69,8 @@
         "bindings": [
           { "name": "SECRETS", "class_name": "SecretObject" },
           { "name": "REQUESTS", "class_name": "RequestObject" },
-          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
+          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" },
+          { "name": "MCP", "class_name": "McpObject" }
         ]
       },
       // Namespaces quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES (IDs aren't secret). The deploy runs
@@ -98,7 +104,8 @@
         "bindings": [
           { "name": "SECRETS", "class_name": "SecretObject" },
           { "name": "REQUESTS", "class_name": "RequestObject" },
-          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" }
+          { "name": "SLACK_FLOWS", "class_name": "SlackFlowsObject" },
+          { "name": "MCP", "class_name": "McpObject" }
         ]
       },
       // Namespaces quantum-share-<env>-SLACK_WORKSPACES and -SLACK_NONCES (IDs aren't secret). The deploy runs

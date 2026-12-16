@@ -527,3 +527,195 @@ impl quantum_share_server::slack::router_support::SlackBackend for RedisBackend 
         Ok(result.is_some())
     }
 }
+
+impl quantum_share_server::mcp::McpBackend for RedisBackend {
+    async fn put_mcp_client(
+        &self,
+        client: &quantum_share_server::mcp::McpClient,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let key = format!("mcp:client:{}", client.client_id);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                serde_json::to_string(client)?,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn get_mcp_client(
+        &self,
+        client_id: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpClient>> {
+        let key = format!("mcp:client:{client_id}");
+        let json: Option<String> = self.redis.get(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn put_mcp_auth_code(
+        &self,
+        code: &quantum_share_server::mcp::McpAuthCode,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let key = format!("mcp:code:{}", code.code);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                serde_json::to_string(code)?,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn take_mcp_auth_code(
+        &self,
+        code: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpAuthCode>> {
+        let key = format!("mcp:code:{code}");
+        let json: Option<String> = self.redis.getdel(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn put_mcp_access_token(
+        &self,
+        token: &quantum_share_server::mcp::McpAccessToken,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let key = format!("mcp:access:{}", token.token);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                serde_json::to_string(token)?,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn get_mcp_access_token(
+        &self,
+        token: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpAccessToken>> {
+        let key = format!("mcp:access:{token}");
+        let json: Option<String> = self.redis.get(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn put_mcp_refresh_token(
+        &self,
+        token: &quantum_share_server::mcp::McpRefreshToken,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let key = format!("mcp:refresh:{}", token.token);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                serde_json::to_string(token)?,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn take_mcp_refresh_token(
+        &self,
+        token: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpRefreshToken>> {
+        let key = format!("mcp:refresh:{token}");
+        let json: Option<String> = self.redis.getdel(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn put_mcp_collect(
+        &self,
+        record: &quantum_share_server::mcp::McpCollectRecord,
+        ttl_secs: i64,
+    ) -> Result<()> {
+        let key = format!("mcp:collect:{}", record.request_id);
+        let index = format!("mcp:collects:{}", record.owner_user_id);
+        let _: () = self
+            .redis
+            .set(
+                key,
+                serde_json::to_string(record)?,
+                Some(Expiration::EX(ttl_secs)),
+                None,
+                false,
+            )
+            .await
+            .map_err(storage)?;
+        let _: () = self
+            .redis
+            .sadd(index.clone(), &record.request_id)
+            .await
+            .map_err(storage)?;
+        let _: () = self
+            .redis
+            .expire::<(), _>(index, ttl_secs, None)
+            .await
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    async fn get_mcp_collect(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpCollectRecord>> {
+        let key = format!("mcp:collect:{request_id}");
+        let json: Option<String> = self.redis.get(key).await.map_err(storage)?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    async fn take_mcp_collect(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<quantum_share_server::mcp::McpCollectRecord>> {
+        let key = format!("mcp:collect:{request_id}");
+        let json: Option<String> = self.redis.getdel(key).await.map_err(storage)?;
+        let Some(json) = json else {
+            return Ok(None);
+        };
+        let record: quantum_share_server::mcp::McpCollectRecord = serde_json::from_str(&json)?;
+        let index = format!("mcp:collects:{}", record.owner_user_id);
+        let _: () = self
+            .redis
+            .srem::<(), _, _>(index, request_id)
+            .await
+            .map_err(storage)?;
+        Ok(Some(record))
+    }
+
+    async fn list_mcp_collects(
+        &self,
+        owner_user_id: &str,
+    ) -> Result<Vec<quantum_share_server::mcp::McpCollectRecord>> {
+        let index = format!("mcp:collects:{owner_user_id}");
+        let ids: Vec<String> = self.redis.smembers(index).await.map_err(storage)?;
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(r) = self.get_mcp_collect(&id).await? {
+                out.push(r);
+            }
+        }
+        Ok(out)
+    }
+}

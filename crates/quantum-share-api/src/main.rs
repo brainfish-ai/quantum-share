@@ -102,7 +102,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let mcp = quantum_share_server::mcp::router(backend.clone(), config.clone());
     let mut app = router(backend.clone(), config, slack_config.clone())
+        .merge(mcp)
         .layer(axum::middleware::from_fn(client_addr));
 
     // Same-origin by default. Set CORS_ALLOW_ORIGIN only when the web app is served elsewhere.

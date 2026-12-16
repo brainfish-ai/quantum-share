@@ -51,10 +51,12 @@ can't protect against, are in [docs/threat-model.md](docs/threat-model.md).
   passphrases without echo (`-P`), and reads `QSHARE_PASSPHRASE` and `QSHARE_KEY`. Values passed as
   arguments still work, with a warning, because argv is visible to other local users and saved in shell
   history.
-- **The MCP server runs on the agent's machine.** `qshare mcp` encrypts and decrypts locally with the
-  same code as the CLI, never logs tool arguments or results, and keeps request keys in `0600` files.
-  There's no hosted MCP endpoint, because it would receive plaintext and keys. A model using it sees
-  the secrets it shares and opens. See [docs/mcp.md](docs/mcp.md).
+- **Local MCP stays zero-knowledge.** `qshare mcp` encrypts and decrypts locally with the same code as
+  the CLI, never logs tool arguments or results, and keeps request keys in `0600` files.
+- **Hosted MCP (`/mcp`) never takes secrets as tool arguments.** Share uses a browser form with
+  client-side encryption (zero-knowledge). Remote collect is an explicitly labelled exception: the
+  server holds a request seed, decrypts **in memory once** for the OAuth user who created the request,
+  and never stores, logs or caches plaintext. See [docs/mcp.md](docs/mcp.md).
 - **The Slack app never sees secrets.** When you run `/qshare` in Slack, it opens the web app in your
   browser where you encrypt before upload. The signed, short-lived context token tells the app which
   workspace and user you are, so it can optionally post the link to Slack after you create it. What
